@@ -8,7 +8,7 @@ denojs = "latest"
 # Package managers
 pnpm = "latest"
 cargo = "latest"
-go-task = "latest"
+just = "latest"
 
 # Formatting & Linting
 shfmt = "latest"
@@ -31,7 +31,6 @@ gnu-grep = "latest"
 
 # Tool alias
 [tool_alias]
-task = "go-task"
 
 # Project commands (`mise run <name>`)
 [tasks.build]
