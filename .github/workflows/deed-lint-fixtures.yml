@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: MPL-2.0
+# Deed fixture equivalence — every run checks that the deed AST fixtures in
+# tests/fixtures/deed/ are byte-identical to what the canonical parser
+# (metadatastician/standards 1-formats/deed/tools/deed_lint.js --ast-json)
+# emits for the fixture deeds. It runs the ignored test
+# `fixtures_match_canonical_deed_lint` in tests/docs_only.rs.
+#
+# Pins (advance them together, in one PR whose run of this job is the check):
+#   - standards at a full commit SHA (STANDARDS_SHA), fetched with plain git,
+#     so no third-party action is involved;
+#   - bun at an exact release, verified against the SHA-256 published in
+#     that release's SHASUMS256.txt (BUN_SHA256) before it is unpacked.
+name: Deed fixture equivalence
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  STANDARDS_SHA: 209320ab9c16f56893bc713fb4df29c2131d183e
+  BUN_VERSION: 1.4.4
+  BUN_SHA256: bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
+
+jobs:
+  deed-lint-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch standards at the pinned commit
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/standards"
+          cd "$RUNNER_TEMP/standards"
+          git remote add origin https://github.com/metadatastician/standards.git
+          git fetch -q --depth 1 origin "$STANDARDS_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$STANDARDS_SHA"
+          test -f 1-formats/deed/tools/deed_lint.js
+
+      - name: Install bun (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto "=https" --tlsv1.2 -fsSL -o bun.zip \
+            "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip"
+          echo "${BUN_SHA256}  bun.zip" | sha256sum -c -
+          unzip -q bun.zip
+          echo "$RUNNER_TEMP/bun-linux-x64" >> "$GITHUB_PATH"
+
+      - name: Check bun version
+        run: test "$(bun --version)" = "$BUN_VERSION"
+
+      - name: Fixtures match deed_lint output
+        env:
+          PLASMA_DEED_LINT: ${{ runner.temp }}/standards/1-formats/deed/tools/deed_lint.js
+        run: cargo test --locked --test docs_only fixtures_match_canonical_deed_lint -- --ignored --exact

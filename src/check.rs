@@ -3,10 +3,9 @@
 //
 // plasma check — evaluate a repository against a policy.
 
+use crate::gather::{gather, Source};
 use anyhow::{Context, Result};
-use plasma_engine::{
-    builtin_repo_hygiene, collect_opts, evaluate, load_policy, report, CollectOptions, Severity,
-};
+use plasma_engine::{builtin_repo_hygiene, evaluate_checked, load_policy, report, Severity};
 use std::path::Path;
 
 /// Exit code for a check with violations at or above the threshold.
@@ -21,6 +20,7 @@ pub struct CheckOptions<'a> {
     pub verbose: bool,
     pub deed_ast: Option<&'a str>,
     pub no_deed: bool,
+    pub facts: Option<&'a str>,
 }
 
 pub fn run(opts: &CheckOptions) -> Result<i32> {
@@ -31,23 +31,14 @@ pub fn run(opts: &CheckOptions) -> Result<i32> {
         None => builtin_repo_hygiene(),
     };
 
-    // Resolve deed facts before touching the tree: a deed-reading policy
-    // with no deed input is refused (exit 2), never a silent pass.
-    let deed = crate::deed_input::resolve(opts.deed_ast, opts.no_deed, policy.needs_deed())?;
+    let source = match opts.facts {
+        Some(file) => Source::Snapshot(file),
+        None => Source::Tree(opts.path),
+    };
+    let facts = gather(&policy, source, opts.deed_ast, opts.no_deed)?;
 
-    // Collect file contents only when the policy actually needs them
-    // (a `file-matches-pattern` condition), keeping the common case lean.
-    let mut facts = collect_opts(
-        Path::new(opts.path),
-        &CollectOptions {
-            contents: policy.needs_content(),
-            prose_headers: policy.needs_prose_headers(),
-        },
-    )
-    .with_context(|| format!("failed to collect facts from {}", opts.path))?;
-    facts.deed = deed;
-
-    let evaluation = evaluate(&policy, &facts);
+    // Refuses (exit 2) facts that cover a narrower walk than a rule needs.
+    let evaluation = evaluate_checked(&policy, &facts)?;
 
     let threshold = parse_severity(opts.severity)?;
 

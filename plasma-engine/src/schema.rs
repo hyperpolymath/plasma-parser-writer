@@ -16,8 +16,10 @@ use thiserror::Error;
 /// The newest policy schema version this engine implements. Schema minors
 /// are additive: a 0.1 document loads unchanged; constructs introduced in
 /// 0.2 (deed conditions, subject-path-matches, the subject-file resource)
-/// are refused in a document that declares 0.1.
-pub const SCHEMA_VERSION: PolicyVersion = PolicyVersion { major: 0, minor: 2 };
+/// are refused in a document that declares 0.1; the 0.3 rule field
+/// `requires_walk` is refused in a document that declares 0.1 or 0.2 (an
+/// older engine would otherwise ignore it and scan less than the rule needs).
+pub const SCHEMA_VERSION: PolicyVersion = PolicyVersion { major: 0, minor: 3 };
 
 /// The oldest schema version this engine still loads.
 pub const MIN_SCHEMA_VERSION: PolicyVersion = PolicyVersion { major: 0, minor: 1 };
@@ -215,6 +217,22 @@ fn validate_rule(rule: &Rule, declared: PolicyVersion) -> Result<(), SchemaError
     }
     if matches!(rule.action, ActionKind::ConsistentWith { .. }) {
         return Err(reserved("action consistent-with"));
+    }
+    // requires_walk (schema 0.3): an engine that predates it would ignore
+    // the field and run a narrower walk than the rule declares.
+    const V0_3: PolicyVersion = PolicyVersion { major: 0, minor: 3 };
+    let construct_0_3 = if rule.requires_walk.is_some() {
+        Some("rule field requires_walk")
+    } else {
+        rule.condition.schema_0_3_construct()
+    };
+    if let (true, Some(construct)) = (declared < V0_3, construct_0_3) {
+        return Err(SchemaError::ConstructNeedsSchema {
+            rule_id: rule.id.clone(),
+            construct: construct.to_string(),
+            needs: V0_3,
+            declared,
+        });
     }
     // Constructs added in schema 0.2 are refused in a 0.1 document, so a
     // document's declared version tells every reader what it may contain.
@@ -529,10 +547,55 @@ action = {{ type = "present" }}
     fn test_future_minor_and_old_versions_refused() {
         let ok = r#"{ type = "true" }"#;
         let file = r#"{ type = "file", path = "x" }"#;
-        let err = load_policy_str(&doc(3, ok, file), PolicyFormat::Toml).unwrap_err();
+        let err = load_policy_str(&doc(4, ok, file), PolicyFormat::Toml).unwrap_err();
         assert!(matches!(err, SchemaError::UnsupportedSchemaVersion { .. }));
         let err = load_policy_str(&doc(0, ok, file), PolicyFormat::Toml).unwrap_err();
         assert!(matches!(err, SchemaError::UnsupportedSchemaVersion { .. }));
+    }
+
+    #[test]
+    fn test_in_declared_tooling_needs_schema_0_3() {
+        let cond = r#"{ type = "not", of = { type = "in-declared-tooling" } }"#;
+        let file = r#"{ type = "file", path = "x" }"#;
+        for minor in [1, 2] {
+            let err = load_policy_str(&doc(minor, cond, file), PolicyFormat::Toml).unwrap_err();
+            assert!(
+                matches!(err, SchemaError::ConstructNeedsSchema { .. }),
+                "0.{minor}: {err}"
+            );
+        }
+        let p = load_policy_str(&doc(3, cond, file), PolicyFormat::Toml).unwrap();
+        assert!(p.needs_deed());
+    }
+
+    #[test]
+    fn test_requires_walk_needs_schema_0_3() {
+        let ok = r#"{ type = "true" }"#;
+        let file = r#"{ type = "file", path = "x" }"#;
+        let with = |minor: u32, value: &str| {
+            format!("{}requires_walk = \"{value}\"\n", doc(minor, ok, file))
+        };
+        for minor in [1, 2] {
+            let err = load_policy_str(&with(minor, "deep"), PolicyFormat::Toml).unwrap_err();
+            assert!(
+                matches!(err, SchemaError::ConstructNeedsSchema { .. }),
+                "0.{minor}: {err}"
+            );
+        }
+        // Control: the same rule at 0.3 loads and reports its requirement.
+        let p = load_policy_str(&with(3, "deep"), PolicyFormat::Toml).unwrap();
+        assert_eq!(p.required_walk(), crate::facts::WalkProfile::Deep);
+        // An unknown walk is a parse error, not a silent default.
+        assert!(load_policy_str(&with(3, "shallow"), PolicyFormat::Toml).is_err());
+        // The bundled docs-only rule requires the deep walk.
+        assert_eq!(
+            builtin_docs_only().required_walk(),
+            crate::facts::WalkProfile::Deep
+        );
+        assert_eq!(
+            builtin_repo_hygiene().required_walk(),
+            crate::facts::WalkProfile::Standard
+        );
     }
 
     #[test]
