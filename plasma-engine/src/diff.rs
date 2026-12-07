@@ -179,6 +179,7 @@ mod tests {
                 .collect::<BTreeMap<_, _>>(),
             git: Default::default(),
             file_contents: BTreeMap::new(),
+            deed: None,
         }
     }
 

@@ -65,7 +65,49 @@ recognise.
 |Contracts for the matching functions, with the recognised set as a model
 |Verus spec, or a bounded check recorded as `TESTED`
 |`OPEN`
+
+|Deed-fact extraction is total and deterministic: for every input string,
+`parse_deed_ast` returns facts or a `DeedAstError` without panicking; the
+result is a function of the input alone; workspaces come out sorted and
+duplicate-free whatever the declaration order; every returned workspace path
+is relative, `/`-separated and free of `.`/`..`/empty components
+|`plasma_engine::deed::{parse_deed_ast, normalise_workspace_path}`
+|`ensures` that a `Ok` result's `workspaces` is strictly sorted by `path`
+and that each path satisfies a Pearlite `normalised_path` predicate; total
+over the `serde_json::Value` model (Creusot trusts `serde_json` parsing)
+|Verus spec of the same postconditions over a `Vec<Workspace>` model
+|`OPEN`
+
+|The schema-0.2 conditions are total and deterministic: `eval_condition`
+on `deed-archetype-is`, `in-declared-workspace` and `subject-path-matches`
+terminates without panic for every (condition, instance, facts), is false
+whenever deed facts are absent (deed conditions) or the instance is not a
+path (path conditions), and depends on nothing but its arguments
+|`plasma_engine::eval::eval_condition`, `plasma_engine::deed::{DeedFacts::in_workspace, path_under}`
+|Pearlite model of `Instance` and `DeedFacts`; `ensures` relating each
+variant to its denotation in `docs/engine-v0-design.adoc`; `path_under`
+specified per path component
+|Verus spec of `path_under` (prefix-by-component) and the three
+denotations
+|`OPEN`
+
+|Excluded ⇒ never reported: for any policy, fact set and rule, an
+instance on which the rule's condition evaluates false produces no finding
+of any status; hence, for `docs-only-no-code`, a file under a declared
+workspace or under `third_party` is never reported
+|`plasma_engine::eval::evaluate`
+|`ensures` over `evaluate`: ∀ finding ∈ result. the finding's rule
+condition held on its instance; lemma instantiating it for the bundled
+docs-only rule
+|Verus spec of the same postcondition over the effective-rule loop
+|`OPEN`
 |===
+
+The three rows above were added with the docs-only invariant. They are
+planned, not run: no contract exists and nothing is proved. Their current
+evidence is tests only — `tests/docs_only.rs` (CLI, each case with a
+control) and `eval::tests::test_excluded_is_never_reported` (all 128
+subsets of a seven-file tree) — which is evidence, not proof.
 
 *Note:* an earlier version of this file listed a "union policy parser". No
 such parser exists in the tree. The property it described, that a file in

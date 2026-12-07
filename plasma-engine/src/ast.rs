@@ -56,6 +56,10 @@ pub enum Resource {
     GovernanceField { key: String },
     /// The release artefact. Schema-reserved: rejected by the v0 loader.
     Release,
+    /// The subject file itself (schema 0.2): exists iff the instance is a
+    /// path present in the fact set. Lets a `file-pattern` rule prohibit or
+    /// oblige the matched files directly.
+    SubjectFile,
 }
 
 /// Composable, total predicates over the fact set.
@@ -87,6 +91,44 @@ pub enum Condition {
     /// The `version` metadata value is at least this version
     /// (false when absent or unparsable).
     VersionAtLeast { version: String },
+    /// The provisioning deed's top-level `:archetype` equals this string
+    /// (schema 0.2). False when no deed facts were supplied or the deed
+    /// declares no archetype.
+    DeedArchetypeIs { archetype: String },
+    /// The subject file lies at or under a workspace directory the
+    /// provisioning deed declares (schema 0.2). False for non-file subjects
+    /// and when no deed facts were supplied.
+    InDeclaredWorkspace,
+    /// The subject file's path matches any of these globs (schema 0.2).
+    /// False for non-file subjects. Combined with `not`, this is path
+    /// exclusion. Globs are validated at load.
+    SubjectPathMatches { patterns: Vec<String> },
+}
+
+impl Condition {
+    /// Whether this condition (or a sub-condition) reads deed facts.
+    pub(crate) fn reads_deed(&self) -> bool {
+        match self {
+            Condition::DeedArchetypeIs { .. } | Condition::InDeclaredWorkspace => true,
+            Condition::Not { of } => of.reads_deed(),
+            Condition::All { of } | Condition::Any { of } => of.iter().any(Condition::reads_deed),
+            _ => false,
+        }
+    }
+
+    /// The name of the earliest schema-0.2 construct used, if any.
+    pub(crate) fn schema_0_2_construct(&self) -> Option<&'static str> {
+        match self {
+            Condition::DeedArchetypeIs { .. } => Some("condition deed-archetype-is"),
+            Condition::InDeclaredWorkspace => Some("condition in-declared-workspace"),
+            Condition::SubjectPathMatches { .. } => Some("condition subject-path-matches"),
+            Condition::Not { of } => of.schema_0_2_construct(),
+            Condition::All { of } | Condition::Any { of } => {
+                of.iter().find_map(Condition::schema_0_2_construct)
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Condition {
@@ -209,6 +251,27 @@ impl Policy {
             .iter()
             .chain(added)
             .any(|r| condition_needs_content(&r.condition))
+    }
+}
+
+impl Policy {
+    /// Whether any effective-or-overridden rule reads provisioning-deed facts,
+    /// so callers know they must supply them (or refuse) before evaluating.
+    /// Without deed facts such a rule never applies, so a caller that skips
+    /// this check would report a silent pass.
+    pub fn needs_deed(&self) -> bool {
+        let added = self
+            .overlays
+            .iter()
+            .flat_map(|o| &o.effects)
+            .flat_map(|e| match e {
+                OverlayEffect::AddRules { rules } => rules.as_slice(),
+                _ => &[],
+            });
+        self.rules
+            .iter()
+            .chain(added)
+            .any(|r| r.condition.reads_deed())
     }
 }
 

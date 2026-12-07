@@ -13,8 +13,14 @@ use crate::ast::{
 use std::path::Path;
 use thiserror::Error;
 
-/// The policy schema version this engine implements.
-pub const SCHEMA_VERSION: PolicyVersion = PolicyVersion { major: 0, minor: 1 };
+/// The newest policy schema version this engine implements. Schema minors
+/// are additive: a 0.1 document loads unchanged; constructs introduced in
+/// 0.2 (deed conditions, subject-path-matches, the subject-file resource)
+/// are refused in a document that declares 0.1.
+pub const SCHEMA_VERSION: PolicyVersion = PolicyVersion { major: 0, minor: 2 };
+
+/// The oldest schema version this engine still loads.
+pub const MIN_SCHEMA_VERSION: PolicyVersion = PolicyVersion { major: 0, minor: 1 };
 
 /// Policy document formats accepted by the loader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +63,19 @@ pub enum SchemaError {
         pattern: String,
         source: regex::Error,
     },
+    #[error("rule {rule_id}: {construct} needs schema_version {needs} or later (document declares {declared})")]
+    ConstructNeedsSchema {
+        rule_id: String,
+        construct: String,
+        needs: PolicyVersion,
+        declared: PolicyVersion,
+    },
+    #[error("rule {rule_id}: glob {pattern:?} is malformed: {message}")]
+    InvalidGlob {
+        rule_id: String,
+        pattern: String,
+        message: String,
+    },
     #[error("unknown policy file extension {0:?}: use .toml or .json")]
     UnknownExtension(String),
 }
@@ -92,9 +111,15 @@ pub fn builtin_repo_hygiene() -> Policy {
     load_policy_str(content, PolicyFormat::Toml).expect("bundled repo-hygiene policy must be valid")
 }
 
+/// The docs-only policy bundled with the engine. Guaranteed to load.
+pub fn builtin_docs_only() -> Policy {
+    let content = include_str!("../policies/docs-only.plasma.toml");
+    load_policy_str(content, PolicyFormat::Toml).expect("bundled docs-only policy must be valid")
+}
+
 /// Validate a parsed policy against v0 evaluability rules.
 fn validate(policy: &Policy) -> Result<(), SchemaError> {
-    if policy.schema_version != SCHEMA_VERSION {
+    if policy.schema_version < MIN_SCHEMA_VERSION || policy.schema_version > SCHEMA_VERSION {
         return Err(SchemaError::UnsupportedSchemaVersion {
             found: policy.schema_version,
             supported: SCHEMA_VERSION,
@@ -168,7 +193,7 @@ fn validate(policy: &Policy) -> Result<(), SchemaError> {
         })
     });
     for rule in policy.rules.iter().chain(added.flatten()) {
-        validate_rule(rule)?;
+        validate_rule(rule, policy.schema_version)?;
     }
 
     Ok(())
@@ -176,7 +201,7 @@ fn validate(policy: &Policy) -> Result<(), SchemaError> {
 
 /// Reject rules using schema-reserved constructs the v0 evaluator has no
 /// semantics for.
-fn validate_rule(rule: &Rule) -> Result<(), SchemaError> {
+fn validate_rule(rule: &Rule, declared: PolicyVersion) -> Result<(), SchemaError> {
     let reserved = |construct: &str| SchemaError::ReservedConstruct {
         rule_id: rule.id.clone(),
         construct: construct.to_string(),
@@ -190,6 +215,24 @@ fn validate_rule(rule: &Rule) -> Result<(), SchemaError> {
     }
     if matches!(rule.action, ActionKind::ConsistentWith { .. }) {
         return Err(reserved("action consistent-with"));
+    }
+    // Constructs added in schema 0.2 are refused in a 0.1 document, so a
+    // document's declared version tells every reader what it may contain.
+    const V0_2: PolicyVersion = PolicyVersion { major: 0, minor: 2 };
+    if declared < V0_2 {
+        let construct = if matches!(rule.resource, Resource::SubjectFile) {
+            Some("resource subject-file")
+        } else {
+            rule.condition.schema_0_2_construct()
+        };
+        if let Some(construct) = construct {
+            return Err(SchemaError::ConstructNeedsSchema {
+                rule_id: rule.id.clone(),
+                construct: construct.to_string(),
+                needs: V0_2,
+                declared,
+            });
+        }
     }
     validate_condition(&rule.condition, &rule.id)
 }
@@ -205,6 +248,20 @@ fn validate_condition(condition: &Condition, rule_id: &str) -> Result<(), Schema
                 source,
             }),
         },
+        // A malformed exclusion glob would match nothing, silently turning
+        // `not subject-path-matches` into "exclude nothing"; refuse it.
+        Condition::SubjectPathMatches { patterns } => {
+            for pattern in patterns {
+                if let Err(e) = glob::Pattern::new(pattern) {
+                    return Err(SchemaError::InvalidGlob {
+                        rule_id: rule_id.to_string(),
+                        pattern: pattern.clone(),
+                        message: e.to_string(),
+                    });
+                }
+            }
+            Ok(())
+        }
         Condition::Not { of } => validate_condition(of, rule_id),
         Condition::All { of } | Condition::Any { of } => {
             for c in of {
@@ -224,7 +281,8 @@ mod tests {
     fn test_builtin_loads() {
         let policy = builtin_repo_hygiene();
         assert_eq!(policy.id, "repo-hygiene");
-        assert_eq!(policy.schema_version, SCHEMA_VERSION);
+        // repo-hygiene is a 0.1 document and still loads under a 0.2 engine.
+        assert_eq!(policy.schema_version, MIN_SCHEMA_VERSION);
         assert!(!policy.rules.is_empty());
     }
 
@@ -408,5 +466,81 @@ ids = ["whatever"]
         let json = serde_json::to_string_pretty(&policy).unwrap();
         let reloaded = load_policy_str(&json, PolicyFormat::Json).unwrap();
         assert_eq!(policy, reloaded);
+    }
+
+    #[test]
+    fn test_builtin_docs_only_loads_and_round_trips() {
+        let policy = builtin_docs_only();
+        assert_eq!(policy.schema_version, SCHEMA_VERSION);
+        assert!(policy.needs_deed());
+        assert!(!builtin_repo_hygiene().needs_deed());
+        let json = serde_json::to_string(&policy).unwrap();
+        assert_eq!(load_policy_str(&json, PolicyFormat::Json).unwrap(), policy);
+    }
+
+    fn doc(schema_minor: u32, condition: &str, resource: &str) -> String {
+        format!(
+            r#"
+schema_version = {{ major = 0, minor = {schema_minor} }}
+id = "t"
+version = {{ major = 1, minor = 0 }}
+
+[[rules]]
+id = "r"
+modality = "prohibition"
+subject = {{ type = "file-pattern", patterns = ["**/*.rs"] }}
+resource = {resource}
+condition = {condition}
+action = {{ type = "present" }}
+"#
+        )
+    }
+
+    #[test]
+    fn test_0_2_constructs_refused_in_0_1_document() {
+        let file = r#"{ type = "file", path = "x" }"#;
+        let subj = r#"{ type = "subject-file" }"#;
+        for (cond, res) in [
+            (
+                r#"{ type = "deed-archetype-is", archetype = "docs" }"#,
+                file,
+            ),
+            (
+                r#"{ type = "not", of = { type = "in-declared-workspace" } }"#,
+                file,
+            ),
+            (
+                r#"{ type = "all", of = [{ type = "subject-path-matches", patterns = ["a/**"] }] }"#,
+                file,
+            ),
+            (r#"{ type = "true" }"#, subj),
+        ] {
+            let err = load_policy_str(&doc(1, cond, res), PolicyFormat::Toml).unwrap_err();
+            assert!(
+                matches!(err, SchemaError::ConstructNeedsSchema { .. }),
+                "{cond} {res}: {err}"
+            );
+            // Control: the same document at 0.2 loads.
+            assert!(load_policy_str(&doc(2, cond, res), PolicyFormat::Toml).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_future_minor_and_old_versions_refused() {
+        let ok = r#"{ type = "true" }"#;
+        let file = r#"{ type = "file", path = "x" }"#;
+        let err = load_policy_str(&doc(3, ok, file), PolicyFormat::Toml).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedSchemaVersion { .. }));
+        let err = load_policy_str(&doc(0, ok, file), PolicyFormat::Toml).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedSchemaVersion { .. }));
+    }
+
+    #[test]
+    fn test_malformed_exclusion_glob_refused() {
+        let cond =
+            r#"{ type = "not", of = { type = "subject-path-matches", patterns = ["a/[**"] } }"#;
+        let file = r#"{ type = "file", path = "x" }"#;
+        let err = load_policy_str(&doc(2, cond, file), PolicyFormat::Toml).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidGlob { .. }), "{err}");
     }
 }
