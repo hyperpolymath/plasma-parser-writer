@@ -27,16 +27,30 @@ Plasma reads only the `.ast.json` files; it never parses a `.deed`.
 
 == Provenance (read this)
 
-The `.ast.json` files were **derived by reading** `deed_lint.js` at
+The `.ast.json` files were written from a reading of `deed_lint.js` at
 standards commit `209320ab9c16f56893bc713fb4df29c2131d183e` (its
 `validate()` returns `[head, items]` and `--ast-json` prints
 `JSON.stringify({ head, items })` plus a newline; comments are consumed by
-`Lexer.skipSep`). They were **not** produced by running deed_lint: running
-it was not permitted in the session that wrote them.
+`Lexer.skipSep`). The session that wrote them was not permitted to run
+deed_lint.
 
-The ignored test `fixtures_match_canonical_deed_lint` in
-`tests/docs_only.rs` closes that gap. It runs the canonical parser on every
-case and compares bytes:
+They have since been **verified against deed_lint output**. On 2026-12-07
+the parent orchestration session ran the ignored test
+`fixtures_match_canonical_deed_lint` at plasma commit `6d070bf`, with
+standards `209320a` and bun 1.4.4: 1 passed, 0 failed, exit 0. Its report:
+
+* deed_lint accepts all four fixture deeds: `docs`, `docs-workspaces`,
+  `comment` and `library`;
+* its `--ast-json` output is byte-identical to the committed `.ast.json`
+  files;
+* the `comment` deed carries `:archetype "docs"` only on comment lines 2
+  and 7, and the real AST has no archetype and no `"docs"`.
+
+This record was relayed by the parent session; the session that committed
+it did not re-run the test itself.
+
+The test stays `#[ignore]` so CI does not need a standards checkout. To
+re-run it after a fixture or deed_lint change:
 
 [source,sh]
 ----
@@ -44,5 +58,5 @@ PLASMA_DEED_LINT=/path/to/standards/1-formats/deed/tools/deed_lint.js \
   cargo test --test docs_only -- --ignored
 ----
 
-Until that test has been run and passed, treat these fixtures as
-source-derived, not canonical output.
+A CI job that checks out standards and sets `PLASMA_DEED_LINT` would make
+this check continuous; none exists yet.
