@@ -58,6 +58,10 @@ deterministic view of repository state the evaluator sees.
   `{ "archetype": "docs", "workspaces": [ { "path": "tools/x",
   "archetype": "tool" } ] }`. `archetype` (and a workspace's `archetype`)
   is omitted when the deed declares none; `workspaces` is sorted by path.
+  `tooling` (schema 0.3 deeds that declare it) is a sorted list of
+  `{ "paths": ["scripts/**/*.sh"], "check": "shell" }`, `check` being
+  `"shell"` or `"js"`. It is omitted when empty, so `deed` serializes as
+  before for a deed without tooling.
   Omitted from output when no deed AST is given, so the default snapshot
   is byte-identical to before this field existed (pinned by a byte
   comparison in `tests/docs_only.rs`). Contract 2 (`plasma diff`) does not

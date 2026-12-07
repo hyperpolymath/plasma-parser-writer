@@ -140,6 +140,40 @@ pub(crate) fn glob_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
+/// Shell-like glob matching for declared tooling paths: `*`, `?` and
+/// `[…]` never match `/`; a `**` component matches zero or more whole
+/// components. This is the semantics a shell-based tooling gate applies, so
+/// plasma never scopes out a file the gate would not check. A malformed
+/// pattern matches nothing (tooling globs are validated when the deed AST
+/// is read, so that cannot happen for deed facts).
+pub(crate) fn glob_matches_strict(pattern: &str, path: &str) -> bool {
+    let opts = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    let matches = |pat: &str| {
+        glob::Pattern::new(pat)
+            .map(|p| p.matches_with(path, opts))
+            .unwrap_or(false)
+    };
+    if matches(pattern) {
+        return true;
+    }
+    // A `**` component also matches zero components: try each `**/` (and a
+    // trailing `/**`) collapsed, one at a time, recursively.
+    if let Some(i) = pattern.find("**/") {
+        let at_component = i == 0 || pattern[..i].ends_with('/');
+        if at_component {
+            let collapsed = format!("{}{}", &pattern[..i], &pattern[i + 3..]);
+            if glob_matches_strict(&collapsed, path) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Total condition semantics over (facts, instance).
 fn eval_condition(condition: &Condition, instance: &Instance, facts: &FactSet) -> bool {
     match condition {
@@ -190,6 +224,10 @@ fn eval_condition(condition: &Condition, instance: &Instance, facts: &FactSet) -
             .is_some_and(|a| a == archetype),
         Condition::InDeclaredWorkspace => match instance {
             Instance::Path(p) => facts.deed.as_ref().is_some_and(|d| d.in_workspace(p)),
+            _ => false,
+        },
+        Condition::InDeclaredTooling => match instance {
+            Instance::Path(p) => facts.deed.as_ref().is_some_and(|d| d.in_tooling(p)),
             _ => false,
         },
         Condition::SubjectPathMatches { patterns } => match instance {
@@ -778,6 +816,7 @@ action = { type = "present" }
                     archetype: None,
                 })
                 .collect(),
+            tooling: vec![],
         }
     }
 
@@ -880,6 +919,31 @@ action = { type = "present" }
     }
 
     #[test]
+    fn test_in_declared_tooling_is_total() {
+        let c = Condition::InDeclaredTooling;
+        let mut facts = facts_with(&["scripts/a.sh"], &[]);
+        let p = Instance::Path("scripts/a.sh".into());
+        // No deed facts: false everywhere.
+        for i in [&p, &Instance::Repo, &Instance::Metadata("k".into())] {
+            assert!(!eval_condition(&c, i, &facts));
+        }
+        let mut d = deed(Some("docs"), &[]);
+        d.tooling = vec![crate::deed::ToolingSet {
+            paths: vec!["scripts/*.sh".into()],
+            check: crate::deed::ToolingCheck::Shell,
+        }];
+        facts.deed = Some(d);
+        assert!(eval_condition(&c, &p, &facts));
+        assert!(!eval_condition(
+            &c,
+            &Instance::Path("scripts/x/a.sh".into()),
+            &facts
+        ));
+        assert!(!eval_condition(&c, &Instance::Repo, &facts));
+        assert!(!eval_condition(&c, &Instance::Metadata("k".into()), &facts));
+    }
+
+    #[test]
     fn test_subject_file_resource() {
         let facts = facts_with(&["a.rs"], &[]);
         let r = Resource::SubjectFile;
@@ -891,5 +955,42 @@ action = { type = "present" }
             &Instance::Metadata("k".into()),
             &facts
         ));
+    }
+}
+
+#[cfg(test)]
+mod strict_glob_tests {
+    use super::glob_matches_strict as m;
+
+    #[test]
+    fn star_does_not_cross_separator() {
+        assert!(m("build/just/*.sh", "build/just/x.sh"));
+        assert!(!m("build/just/*.sh", "build/just/sub/x.sh"));
+        assert!(!m("*.sh", "a/x.sh"));
+        assert!(m("*.sh", "x.sh"));
+        assert!(!m("scripts/?.sh", "scripts/a/b.sh"));
+    }
+
+    #[test]
+    fn double_star_matches_zero_or_more_components() {
+        assert!(m("scripts/**/*.sh", "scripts/x.sh"));
+        assert!(m("scripts/**/*.sh", "scripts/a/x.sh"));
+        assert!(m("scripts/**/*.sh", "scripts/a/b/c/x.sh"));
+        assert!(!m("scripts/**/*.sh", "other/scripts/x.sh"));
+        assert!(m("**/*.sh", "x.sh"));
+        assert!(m("**/*.sh", "a/b/x.sh"));
+        assert!(m("a/**/b/**/c.sh", "a/b/c.sh"));
+        assert!(m("a/**/b/**/c.sh", "a/x/b/y/z/c.sh"));
+        assert!(m("a/**/b/**/c.sh", "a/x/b/c.sh"));
+        assert!(m("a/**/b/**/c.sh", "a/b/y/c.sh"));
+        // `**` is only special as a whole component.
+        assert!(!m("scripts**/x.sh", "scripts/a/x.sh"));
+    }
+
+    #[test]
+    fn exact_and_case_sensitive() {
+        assert!(m("deploy.sh", "deploy.sh"));
+        assert!(!m("deploy.sh", "Deploy.sh"));
+        assert!(!m("deploy.sh", "x/deploy.sh"));
     }
 }

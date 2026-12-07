@@ -483,6 +483,89 @@ fn default_snapshot_is_byte_identical_without_deed_ast() {
 }
 
 #[test]
+fn declared_tooling_is_not_product() {
+    // docs-tooling declares shell scripts/**/*.sh and build/just/*.sh, and
+    // js tools/*.mjs.
+    let tooling = [
+        "scripts/setup.sh",
+        "scripts/ci/deep/check.sh",
+        "build/just/provision-lib.sh",
+        "tools/gen.mjs",
+    ];
+    let dir = tree(&[DOCS_TREE, &tooling].concat());
+    assert_eq!(run(dir.path(), "docs-tooling"), (0, vec![]));
+    // Control: the same tree against a deed without tooling reports all four.
+    assert_eq!(run(dir.path(), "docs").1.len(), tooling.len());
+}
+
+#[test]
+fn script_outside_declared_tooling_is_reported() {
+    // A NEW script outside every tooling set, and code of another type
+    // inside a tooling directory, are both still caught.
+    let dir = tree(
+        &[
+            DOCS_TREE,
+            &[
+                "scripts/setup.sh",
+                "deploy.sh",
+                "build/just/sub/x.sh",
+                "tools/gen.js",
+                "scripts/helper.py",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        run(dir.path(), "docs-tooling"),
+        (
+            1,
+            vec![
+                "build/just/sub/x.sh".into(),
+                "deploy.sh".into(),
+                "scripts/helper.py".into(),
+                "tools/gen.js".into(),
+            ]
+        )
+    );
+}
+
+#[test]
+fn commented_out_tooling_is_ignored() {
+    let deed = std::fs::read_to_string(
+        manifest().join("tests/fixtures/deed/tooling-commented/provisioning_praxis.deed"),
+    )
+    .unwrap();
+    assert!(
+        deed.contains("; (tooling"),
+        "fixture must carry the commented clause"
+    );
+    let dir = tree(&[DOCS_TREE, &["scripts/setup.sh"]].concat());
+    assert_eq!(
+        run(dir.path(), "tooling-commented"),
+        (1, vec!["scripts/setup.sh".into()])
+    );
+    // Control: the live clause excludes the same file.
+    assert_eq!(run(dir.path(), "docs-tooling"), (0, vec![]));
+}
+
+#[test]
+fn unknown_tooling_check_is_an_error() {
+    let dir = tree(&[DOCS_TREE, &["scripts/x.py"]].concat());
+    let out = check(dir.path(), &["--deed-ast", &ast("tooling-unknown-check")]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("python"), "{err}");
+    assert!(out.stdout.is_empty());
+    // facts refuses the same AST.
+    let out = plasma()
+        .args(["facts", dir.path().to_str().unwrap()])
+        .args(["--deed-ast", &ast("tooling-unknown-check")])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
 fn unknown_walk_is_a_usage_error() {
     let dir = tree(DOCS_TREE);
     let out = plasma()
@@ -509,7 +592,15 @@ fn docs_only_json_is_deterministic() {
 #[ignore = "needs bun and PLASMA_DEED_LINT (path to the canonical deed_lint.js)"]
 fn fixtures_match_canonical_deed_lint() {
     let lint = std::env::var("PLASMA_DEED_LINT").expect("set PLASMA_DEED_LINT");
-    for case in ["docs", "docs-workspaces", "comment", "library"] {
+    for case in [
+        "docs",
+        "docs-workspaces",
+        "comment",
+        "library",
+        "docs-tooling",
+        "tooling-commented",
+        "tooling-unknown-check",
+    ] {
         let dir = manifest().join("tests/fixtures/deed").join(case);
         let out = Command::new("bun")
             .arg(&lint)

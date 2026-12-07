@@ -24,7 +24,14 @@
 #
 # Code types (owner rulings 2026-12-07): the markers and extensions below,
 # including `*.cjs`, `*.py` and `*.sh`. Template shell scripts under
-# `scripts/` therefore need a declared workspace, or removal, in a docs repo.
+# `scripts/` therefore need a declared tooling set (or workspace), or removal,
+# in a docs repo.
+#
+# Tooling (owner ruling 2026-12-07, "shell is tooling, not product"): files
+# matching a glob of a deed `(tooling (set :paths ("glob" …) :check "shell"|"js"))`
+# set are outside the product claim. Plasma does not run the tooling checkers
+# (the template's tooling gate does); it only scopes the docs-only claim. A NEW
+# script outside every declared tooling set is still reported.
 
 schema_version = { major = 0, minor = 3 }
 id = "docs-only"
@@ -49,8 +56,9 @@ resource = { type = "subject-file" }
 condition = { type = "all", of = [
   { type = "deed-archetype-is", archetype = "docs" },
   { type = "not", of = { type = "in-declared-workspace" } },
+  { type = "not", of = { type = "in-declared-tooling" } },
 ] }
 action = { type = "present" }
 requires_walk = "deep"
-rationale = "The provisioning deed declares this a docs repository: code belongs only in a declared sub-workspace."
-source = "estate docs-only invariant (owner ruling 2026-12-07); provisioning_praxis.deed :archetype / (workspaces …)"
+rationale = "The provisioning deed declares this a docs repository: code belongs only in a declared sub-workspace or a declared tooling set."
+source = "estate docs-only invariant (owner rulings 2026-12-07); provisioning_praxis.deed :archetype / (workspaces …) / (tooling …)"

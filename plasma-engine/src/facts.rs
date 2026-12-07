@@ -96,7 +96,7 @@ impl WalkProfile {
                 .chain(STANDARD_SKIP)
                 .map(str::to_string)
                 .collect(),
-            WalkProfile::Deep => DEEP_SKIP.iter().map(|s| s.to_string()).collect(),
+            WalkProfile::Deep => DEEP_SKIP.iter().map(ToString::to_string).collect(),
         };
         v.sort();
         v
@@ -177,6 +177,79 @@ pub fn collect(root: &Path) -> Result<FactSet, FactError> {
     collect_opts(root, &CollectOptions::default())
 }
 
+/// Every regular file the walk reaches, with its relative `/`-separated
+/// path, in walk order. The standard walk keeps its v0 behaviour
+/// (unreadable entries are dropped); the deep walk refuses, since its
+/// coverage claim would otherwise be false.
+fn walk_files(
+    root: &Path,
+    walk: WalkProfile,
+) -> Result<Vec<(walkdir::DirEntry, String)>, FactError> {
+    let mut out = Vec::new();
+    // Never skip the root itself, whatever it is named.
+    let walker = walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !walk.skips(e.file_name().to_str().unwrap_or("")));
+    for entry in walker {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(err) if walk == WalkProfile::Deep => return Err(FactError::Walk(err.to_string())),
+            Err(_) => continue,
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let rel_str = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !rel_str.is_empty() {
+            out.push((entry, rel_str));
+        }
+    }
+    Ok(out)
+}
+
+/// Record one file's SPDX header and/or contents, reading it at most once.
+fn record_file(
+    entry: &walkdir::DirEntry,
+    rel_str: &str,
+    opts: &CollectOptions,
+    spdx_headers: &mut BTreeMap<String, Option<String>>,
+    file_contents: &mut BTreeMap<String, String>,
+) {
+    let ext = entry
+        .path()
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    let auditable = is_auditable(ext) || (opts.prose_headers && is_prose(ext));
+    let want_content =
+        opts.contents && entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX) <= MAX_CONTENT_BYTES;
+    if !auditable && !want_content {
+        return;
+    }
+    match fs::read_to_string(entry.path()) {
+        Ok(content) => {
+            if auditable {
+                spdx_headers.insert(rel_str.to_string(), extract_spdx_raw_from_content(&content));
+            }
+            if want_content {
+                file_contents.insert(rel_str.to_string(), content);
+            }
+        }
+        // Unreadable/binary auditable file: header absent.
+        Err(_) if auditable => {
+            spdx_headers.insert(rel_str.to_string(), None);
+        }
+        Err(_) => {}
+    }
+}
+
 /// Collect a [`FactSet`], optionally including text-file contents.
 pub fn collect_opts(root: &Path, opts: &CollectOptions) -> Result<FactSet, FactError> {
     if !root.exists() {
@@ -187,58 +260,14 @@ pub fn collect_opts(root: &Path, opts: &CollectOptions) -> Result<FactSet, FactE
     let mut spdx_headers = BTreeMap::new();
     let mut file_contents = BTreeMap::new();
 
-    for entry in walkdir::WalkDir::new(root)
-        .into_iter()
-        .filter_entry(|e| {
-            // Never skip the root itself, whatever it is named.
-            e.depth() == 0 || !opts.walk.skips(e.file_name().to_str().unwrap_or(""))
-        })
-        .filter_map(|e| match e {
-            Ok(e) => Some(Ok(e)),
-            // The standard walk keeps its v0 behaviour (unreadable entries
-            // are dropped). The deep walk refuses: its coverage claim would
-            // otherwise be false.
-            Err(err) if opts.walk == WalkProfile::Deep => Some(Err(err)),
-            Err(_) => None,
-        })
-    {
-        let entry = entry.map_err(|err| FactError::Walk(err.to_string()))?;
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let rel = match entry.path().strip_prefix(root) {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        let rel_str = rel
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        if rel_str.is_empty() {
-            continue;
-        }
-
-        // Read once when we need either the header or the content.
-        let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let auditable = is_auditable(ext) || (opts.prose_headers && is_prose(ext));
-        let want_content = opts.contents
-            && entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX) <= MAX_CONTENT_BYTES;
-
-        if auditable || want_content {
-            if let Ok(content) = fs::read_to_string(entry.path()) {
-                if auditable {
-                    spdx_headers.insert(rel_str.clone(), extract_spdx_raw_from_content(&content));
-                }
-                if want_content {
-                    file_contents.insert(rel_str.clone(), content);
-                }
-            } else if auditable {
-                // Unreadable/binary auditable file: header absent.
-                spdx_headers.insert(rel_str.clone(), None);
-            }
-        }
-
+    for (entry, rel_str) in walk_files(root, opts.walk)? {
+        record_file(
+            &entry,
+            &rel_str,
+            opts,
+            &mut spdx_headers,
+            &mut file_contents,
+        );
         files.insert(rel_str);
     }
 

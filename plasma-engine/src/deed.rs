@@ -52,6 +52,10 @@ pub enum DeedAstError {
     BadWorkspacePath { path: String, reason: String },
     #[error("deed AST: workspace path {0:?} is declared more than once")]
     DuplicateWorkspace(String),
+    #[error("deed AST: (tooling …) {0}")]
+    BadTooling(String),
+    #[error("deed AST: tooling :check {0:?} is unknown (expected \"shell\" or \"js\")")]
+    UnknownToolingCheck(String),
 }
 
 /// One declared sub-workspace: a repository-relative directory, normalised
@@ -72,6 +76,29 @@ pub struct DeedFacts {
     /// Declared sub-workspaces, sorted by path (deterministic).
     #[serde(default)]
     pub workspaces: Vec<Workspace>,
+    /// Declared tooling sets, sorted (deterministic). Tooling is not
+    /// product: files it covers are outside the docs-only claim. Plasma does
+    /// not run the tooling checkers. Omitted from output when empty, so a
+    /// deed without tooling serializes as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tooling: Vec<ToolingSet>,
+}
+
+/// Which checker owns a tooling set (run by the template's tooling gate,
+/// not by plasma).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToolingCheck {
+    Shell,
+    Js,
+}
+
+/// One declared tooling set: repository-relative globs and their checker.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ToolingSet {
+    /// Globs, in declaration order; each compiles and is relative.
+    pub paths: Vec<String>,
+    pub check: ToolingCheck,
 }
 
 impl DeedFacts {
@@ -80,6 +107,14 @@ impl DeedFacts {
     /// covers `a/b/x` but not `a/bc/x`.
     pub fn in_workspace(&self, path: &str) -> bool {
         self.workspaces.iter().any(|w| path_under(path, &w.path))
+    }
+
+    /// Whether `path` matches a glob of any declared tooling set.
+    pub fn in_tooling(&self, path: &str) -> bool {
+        self.tooling
+            .iter()
+            .flat_map(|s| &s.paths)
+            .any(|g| crate::eval::glob_matches_strict(g, path))
     }
 }
 
@@ -298,6 +333,85 @@ fn read_workspace(items: &[DeedItem]) -> Result<Workspace, DeedAstError> {
     Ok(Workspace { path, archetype })
 }
 
+/// Check one tooling glob: non-empty, relative, `/`-separated, no `.`/`..`
+/// component, and it compiles.
+fn check_tooling_glob(g: &str) -> Result<(), DeedAstError> {
+    let bad = |why: &str| DeedAstError::BadTooling(format!(":paths glob {g:?} {why}"));
+    if g.is_empty() {
+        return Err(bad("is empty"));
+    }
+    if g.starts_with('/') {
+        return Err(bad("must be relative to the repository root"));
+    }
+    if g.contains('\\') {
+        return Err(bad("must be /-separated"));
+    }
+    if g.split('/').any(|c| c == "." || c == ".." || c.is_empty()) {
+        return Err(bad("may not contain an empty, . or .. component"));
+    }
+    glob::Pattern::new(g).map_err(|e| bad(&format!("does not compile: {e}")))?;
+    Ok(())
+}
+
+/// Read `(set :paths ("glob" …) :check "shell"|"js")`.
+fn read_tooling_set(items: &[DeedItem]) -> Result<ToolingSet, DeedAstError> {
+    let mut paths = None;
+    let mut check = None;
+    for item in items {
+        match item {
+            DeedItem::Field { key, value } if key == "paths" => {
+                if paths.is_some() {
+                    return Err(DeedAstError::BadTooling(
+                        "(set …) :paths appears twice".into(),
+                    ));
+                }
+                let DeedValue::List(vals) = value else {
+                    return Err(DeedAstError::BadTooling(format!(
+                        "(set …) :paths must be a list of strings, got {}",
+                        value.describe()
+                    )));
+                };
+                if vals.is_empty() {
+                    return Err(DeedAstError::BadTooling("(set …) :paths is empty".into()));
+                }
+                let mut globs = Vec::with_capacity(vals.len());
+                for v in vals {
+                    let g = string_of("paths", v)?;
+                    check_tooling_glob(&g)?;
+                    globs.push(g);
+                }
+                paths = Some(globs);
+            }
+            DeedItem::Field { key, value } if key == "check" => {
+                if check.is_some() {
+                    return Err(DeedAstError::BadTooling(
+                        "(set …) :check appears twice".into(),
+                    ));
+                }
+                check = Some(match string_of("check", value)?.as_str() {
+                    "shell" => ToolingCheck::Shell,
+                    "js" => ToolingCheck::Js,
+                    other => return Err(DeedAstError::UnknownToolingCheck(other.to_string())),
+                });
+            }
+            DeedItem::Field { key, .. } => {
+                return Err(DeedAstError::BadTooling(format!(
+                    "(set …) has unknown field :{key}"
+                )))
+            }
+            DeedItem::Clause { head, .. } => {
+                return Err(DeedAstError::BadTooling(format!(
+                    "(set …) may not contain a ({head} …) clause"
+                )))
+            }
+        }
+    }
+    Ok(ToolingSet {
+        paths: paths.ok_or_else(|| DeedAstError::BadTooling("(set …) has no :paths".into()))?,
+        check: check.ok_or_else(|| DeedAstError::BadTooling("(set …) has no :check".into()))?,
+    })
+}
+
 /// Read deed facts from `deed_lint.js --ast-json` output. Pure and total:
 /// returns facts or a typed error for every input.
 pub fn parse_deed_ast(json: &str) -> Result<DeedFacts, DeedAstError> {
@@ -331,6 +445,7 @@ pub fn parse_deed_ast(json: &str) -> Result<DeedFacts, DeedAstError> {
 
     let mut facts = DeedFacts::default();
     let mut saw_workspaces = false;
+    let mut saw_tooling = false;
     for item in &items {
         match item {
             DeedItem::Field { key, value } if key == "archetype" => {
@@ -358,11 +473,37 @@ pub fn parse_deed_ast(json: &str) -> Result<DeedFacts, DeedAstError> {
                     }
                 }
             }
+            DeedItem::Clause { head, items } if head == "tooling" => {
+                if saw_tooling {
+                    return Err(DeedAstError::BadTooling(
+                        "(tooling …) clause appears more than once".into(),
+                    ));
+                }
+                saw_tooling = true;
+                for set in items {
+                    match set {
+                        DeedItem::Clause { head, items } if head == "set" => {
+                            facts.tooling.push(read_tooling_set(items)?);
+                        }
+                        DeedItem::Clause { head, .. } => {
+                            return Err(DeedAstError::BadTooling(format!(
+                                "(tooling …) may contain only (set …) clauses, got ({head} …)"
+                            )))
+                        }
+                        DeedItem::Field { key, .. } => {
+                            return Err(DeedAstError::BadTooling(format!(
+                                "(tooling …) may contain only (set …) clauses, got :{key}"
+                            )))
+                        }
+                    }
+                }
+            }
             // Other fields and clauses belong to other consumers
             // (provision-lib.sh); they were shape-checked above.
             _ => {}
         }
     }
+    facts.tooling.sort();
     facts.workspaces.sort();
     for pair in facts.workspaces.windows(2) {
         if pair[0].path == pair[1].path {
@@ -498,5 +639,76 @@ mod tests {
             ["clause","workspace",[["field","path",["string","a"]]]],
             ["clause","workspace",[["field","path",["string","b"]]]]]]]}"#);
         assert_eq!(a, b);
+    }
+
+    fn tooling(sets: &str) -> Result<DeedFacts, DeedAstError> {
+        parse_deed_ast(&format!(
+            r#"{{"head":"praxis-deed","items":[["clause","tooling",[{sets}]]]}}"#
+        ))
+    }
+
+    fn set(paths: &str, check: &str) -> String {
+        format!(
+            r#"["clause","set",[["field","paths",["list",[{paths}]]],["field","check",["string","{check}"]]]]"#
+        )
+    }
+
+    #[test]
+    fn tooling_sets_parse_and_sort() {
+        let f = tooling(&format!(
+            "{},{}",
+            set(r#"["string","tools/*.mjs"]"#, "js"),
+            set(r#"["string","scripts/**/*.sh"],["string","a.sh"]"#, "shell")
+        ))
+        .unwrap();
+        assert_eq!(f.tooling.len(), 2);
+        // Sorted, so declaration order does not change the facts.
+        assert_eq!(f.tooling[0].paths, ["scripts/**/*.sh", "a.sh"]);
+        assert_eq!(f.tooling[0].check, ToolingCheck::Shell);
+        assert!(f.in_tooling("scripts/x/y.sh"));
+        assert!(f.in_tooling("a.sh"));
+        assert!(f.in_tooling("tools/g.mjs"));
+        assert!(!f.in_tooling("tools/sub/g.mjs"));
+        assert!(!f.in_tooling("b.sh"));
+        // An absent clause and an empty one both mean no tooling, and an
+        // empty list is not serialized.
+        let none = parse_deed_ast(r#"{"head":"praxis-deed","items":[]}"#).unwrap();
+        assert!(none.tooling.is_empty());
+        assert!(!serde_json::to_string(&none).unwrap().contains("tooling"));
+        assert!(tooling("").unwrap().tooling.is_empty());
+    }
+
+    #[test]
+    fn tooling_errors_are_typed() {
+        let unknown = tooling(&set(r#"["string","x.py"]"#, "python")).unwrap_err();
+        assert_eq!(unknown, DeedAstError::UnknownToolingCheck("python".into()));
+        let bad = |sets: &str| match tooling(sets) {
+            Err(DeedAstError::BadTooling(_)) | Err(DeedAstError::NotAString { .. }) => {}
+            other => panic!("{sets}: expected a tooling error, got {other:?}"),
+        };
+        bad(&set("", "shell")); // empty :paths
+        bad(&set(r#"["string","/abs/*.sh"]"#, "shell"));
+        bad(&set(r#"["string","../x.sh"]"#, "shell"));
+        bad(&set(r#"["string","a//b.sh"]"#, "shell"));
+        bad(&set(r#"["string","a/[.sh"]"#, "shell"));
+        bad(&set(r#"["string",""]"#, "shell"));
+        bad(&set(r#"["symbol","x"]"#, "shell")); // non-string element
+        bad(
+            r#"["clause","set",[["field","paths",["string","x.sh"]],["field","check",["string","shell"]]]]"#,
+        );
+        bad(r#"["clause","set",[["field","check",["string","shell"]]]]"#);
+        bad(r#"["clause","set",[["field","paths",["list",[["string","x.sh"]]]]]]"#);
+        bad(
+            r#"["clause","set",[["field","paths",["list",[["string","x.sh"]]]],["field","check",["string","shell"]],["field","extra",["string","y"]]]]"#,
+        );
+        bad(
+            r#"["clause","set",[["field","paths",["list",[["string","x.sh"]]]],["field","check",["string","shell"]],["field","check",["string","js"]]]]"#,
+        );
+        bad(r#"["clause","other",[]]"#);
+        bad(r#"["field","paths",["string","x"]]"#);
+        let twice = parse_deed_ast(
+            r#"{"head":"praxis-deed","items":[["clause","tooling",[]],["clause","tooling",[]]]}"#,
+        );
+        assert!(matches!(twice, Err(DeedAstError::BadTooling(_))));
     }
 }

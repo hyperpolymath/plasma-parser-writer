@@ -29,6 +29,14 @@ inconsistent. `+docs-only-no-code+` now requires the deep walk and covers
 `+*.cjs+`, `+*.py+` and `+*.sh+` (owner rulings 2026-12-07). CI job
 `+deed-lint-fixtures+` checks the deed fixtures against the canonical
 `+deed_lint.js+` on every run.
+* feat(engine): declared tooling is not product (owner ruling 2026-12-07).
+Deed facts gain typed `+tooling+` sets from
+`+(tooling (set :paths ("glob" …) :check "shell"|"js"))+`. An unknown
+`+:check+` or a malformed set is a typed `+DeedAstError+` (exit 2). The new
+condition `+in-declared-tooling+` (schema 0.3) matches tooling paths with
+shell-like globs (`+*+` never crosses `+/+`). `+docs-only-no-code+` now
+excludes declared workspaces and declared tooling; a script outside tooling
+is still reported. Plasma does not run the tooling checkers.
 * feat(engine): the docs-only invariant as a typed rule —
 `+plasma-engine/policies/docs-only.plasma.toml+` (rule
 `+docs-only-no-code+`, SARIF `+plasma/docs-only-no-code+`). Deed facts

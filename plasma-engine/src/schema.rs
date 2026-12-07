@@ -221,10 +221,15 @@ fn validate_rule(rule: &Rule, declared: PolicyVersion) -> Result<(), SchemaError
     // requires_walk (schema 0.3): an engine that predates it would ignore
     // the field and run a narrower walk than the rule declares.
     const V0_3: PolicyVersion = PolicyVersion { major: 0, minor: 3 };
-    if declared < V0_3 && rule.requires_walk.is_some() {
+    let construct_0_3 = if rule.requires_walk.is_some() {
+        Some("rule field requires_walk")
+    } else {
+        rule.condition.schema_0_3_construct()
+    };
+    if let (true, Some(construct)) = (declared < V0_3, construct_0_3) {
         return Err(SchemaError::ConstructNeedsSchema {
             rule_id: rule.id.clone(),
-            construct: "rule field requires_walk".to_string(),
+            construct: construct.to_string(),
             needs: V0_3,
             declared,
         });
@@ -546,6 +551,21 @@ action = {{ type = "present" }}
         assert!(matches!(err, SchemaError::UnsupportedSchemaVersion { .. }));
         let err = load_policy_str(&doc(0, ok, file), PolicyFormat::Toml).unwrap_err();
         assert!(matches!(err, SchemaError::UnsupportedSchemaVersion { .. }));
+    }
+
+    #[test]
+    fn test_in_declared_tooling_needs_schema_0_3() {
+        let cond = r#"{ type = "not", of = { type = "in-declared-tooling" } }"#;
+        let file = r#"{ type = "file", path = "x" }"#;
+        for minor in [1, 2] {
+            let err = load_policy_str(&doc(minor, cond, file), PolicyFormat::Toml).unwrap_err();
+            assert!(
+                matches!(err, SchemaError::ConstructNeedsSchema { .. }),
+                "0.{minor}: {err}"
+            );
+        }
+        let p = load_policy_str(&doc(3, cond, file), PolicyFormat::Toml).unwrap();
+        assert!(p.needs_deed());
     }
 
     #[test]

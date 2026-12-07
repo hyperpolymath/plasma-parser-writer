@@ -76,6 +76,8 @@ Conditions: `true` · `not {of}` · `all {of: […]}` · `any {of: […]}` ·
 `file-matches-pattern {path, pattern}` (reserved).
 Schema 0.2 adds `deed-archetype-is {archetype}` · `in-declared-workspace` ·
 `subject-path-matches {patterns: [glob…]}`.
+Schema 0.3 adds `in-declared-tooling`, and the rule field
+`requires_walk = "standard" | "deep"`.
 
 Actions: `present` · `absent` · `valid` · `consistent-with {id}` (reserved).
 
@@ -181,7 +183,10 @@ reproduce identical facts:
   `1-formats/deed/tools/deed_lint.js --ast-json FILE`) and passes its JSON
   with `--deed-ast FILE` (`plasma facts`, `check`, `fix`). The pure
   `plasma_engine::deed::parse_deed_ast` reads that AST, requires head
-  `praxis-deed`, and extracts the top-level `:archetype` string and the
+  `praxis-deed`, and extracts the top-level `:archetype` string, the
+  `(tooling (set :paths ("glob" …) :check "shell" | "js") …)` sets (each glob
+  relative, `/`-separated, without `.`/`..`/empty components, and compiling;
+  any other `:check` value is `UnknownToolingCheck`; sets sorted), and the
   `(workspaces (workspace :path "P" [:archetype "A"]) …)` list, normalised
   (relative, `/`-separated, no `.`/`..`/empty component, one trailing `/`
   stripped, whole-tree `.` refused) and sorted by path. Any shape outside
@@ -227,6 +232,7 @@ reproduce identical facts:
 | `file-matches-pattern p re` | regex `re` matches file_contents[p]; ⇒ false when content for `p` was not collected (binary, oversized, or contents off). `re` compiles at load, so a bad regex is a load error, not a mid-run panic.
 | `deed-archetype-is a` | deed facts supplied ∧ deed.archetype = Some(a), exact and case-sensitive; ⇒ false without deed facts or without a declared archetype
 | `in-declared-workspace` | instance is a path f ∧ deed facts supplied ∧ ∃ w ∈ deed.workspaces. f = w.path ∨ f starts with w.path ++ "/" (per path component: `a/b` covers `a/b/x`, not `a/bc/x`)
+| `in-declared-tooling` | instance is a path f ∧ deed facts supplied ∧ ∃ s ∈ deed.tooling, g ∈ s.paths. strictglob(g, f). `strictglob` is shell-like: `*`, `?` and `[…]` never match `/`, and a `**` component matches zero or more whole components. A tooling gate that expands the same globs in a shell therefore checks every file plasma scopes out as tooling
 | `subject-path-matches ps` | instance is a path f ∧ ∃ p ∈ ps. glob(p, f); ⇒ false for non-path instances. Under `not` this is path exclusion: an excluded instance fails the condition, so it yields no finding of any status
 | `not / all / any` | strict boolean composition
 |===

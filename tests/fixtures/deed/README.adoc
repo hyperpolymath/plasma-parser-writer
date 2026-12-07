@@ -22,6 +22,9 @@ Plasma reads only the `.ast.json` files; it never parses a `.deed`.
 |`docs-workspaces` |`:archetype "docs"` with two declared workspaces (and a comment after the archetype value)
 |`comment` |the only `:archetype "docs"` text sits in comments: the AST has no archetype
 |`library` |`:archetype "library"`, plus a commented-out `:archetype "docs"`
+|`docs-tooling` |`:archetype "docs"` with two `(tooling (set …))` sets: shell `scripts/**/*.sh` and `build/just/*.sh`, js `tools/*.mjs`
+|`tooling-commented` |`:archetype "docs"`, with the only `(tooling …)` clause commented out: the AST has no tooling
+|`tooling-unknown-check` |a tooling set with `:check "python"`: deed_lint accepts it (it has no tooling semantics), plasma refuses it
 |`malformed/` |ASTs outside deed_lint's grammar (an untagged value; truncated JSON)
 |===
 
@@ -48,6 +51,11 @@ standards `209320a` and bun 1.4.4: 1 passed, 0 failed, exit 0. Its report:
 
 This record was relayed by the parent session; the session that committed
 it did not re-run the test itself.
+
+The three tooling fixtures (`docs-tooling`, `tooling-commented`,
+`tooling-unknown-check`) were added later, also from a reading of
+deed_lint.js. Their first check against deed_lint output is the CI job
+below.
 
 The test stays `#[ignore]` so CI does not need a standards checkout. To
 re-run it after a fixture or deed_lint change:

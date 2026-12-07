@@ -103,16 +103,34 @@ pub enum Condition {
     /// False for non-file subjects. Combined with `not`, this is path
     /// exclusion. Globs are validated at load.
     SubjectPathMatches { patterns: Vec<String> },
+    /// The subject file matches a glob of a tooling set the provisioning
+    /// deed declares (schema 0.3). False for non-file subjects and when no
+    /// deed facts were supplied. Tooling is not product.
+    InDeclaredTooling,
 }
 
 impl Condition {
     /// Whether this condition (or a sub-condition) reads deed facts.
     pub(crate) fn reads_deed(&self) -> bool {
         match self {
-            Condition::DeedArchetypeIs { .. } | Condition::InDeclaredWorkspace => true,
+            Condition::DeedArchetypeIs { .. }
+            | Condition::InDeclaredWorkspace
+            | Condition::InDeclaredTooling => true,
             Condition::Not { of } => of.reads_deed(),
             Condition::All { of } | Condition::Any { of } => of.iter().any(Condition::reads_deed),
             _ => false,
+        }
+    }
+
+    /// The name of a schema-0.3 construct used, if any.
+    pub(crate) fn schema_0_3_construct(&self) -> Option<&'static str> {
+        match self {
+            Condition::InDeclaredTooling => Some("condition in-declared-tooling"),
+            Condition::Not { of } => of.schema_0_3_construct(),
+            Condition::All { of } | Condition::Any { of } => {
+                of.iter().find_map(Condition::schema_0_3_construct)
+            }
+            _ => None,
         }
     }
 
