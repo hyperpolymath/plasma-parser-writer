@@ -9,6 +9,7 @@
 // implementation can reproduce identical facts. All collections are
 // BTree-ordered so downstream evaluation is deterministic.
 
+use crate::deed::DeedFacts;
 use plasma_parser::audit::header::{extract_spdx_raw_from_content, is_auditable, is_prose};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,6 +69,12 @@ pub struct FactSet {
     /// [`MAX_CONTENT_BYTES`] are included.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub file_contents: BTreeMap<String, String>,
+    /// Facts read from the provisioning deed's AST (`plasma facts
+    /// --deed-ast`). Not collected from the tree: plasma does not parse
+    /// deeds. Omitted from serialized output when absent, so the default
+    /// snapshot is byte-identical to before this field existed (additive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deed: Option<DeedFacts>,
 }
 
 /// Directory/file names skipped during the walk. Identical to the audit
@@ -155,6 +162,7 @@ pub fn collect_opts(root: &Path, opts: &CollectOptions) -> Result<FactSet, FactE
         metadata,
         git: read_git_facts(root),
         file_contents,
+        deed: None,
     })
 }
 

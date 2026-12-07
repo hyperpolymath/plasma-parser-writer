@@ -24,6 +24,8 @@ pub struct FixOptions<'a> {
     pub apply_changes: bool,
     pub backup: bool,
     pub format: &'a str,
+    pub deed_ast: Option<&'a str>,
+    pub no_deed: bool,
 }
 
 pub fn run(opts: &FixOptions) -> Result<i32> {
@@ -34,7 +36,11 @@ pub fn run(opts: &FixOptions) -> Result<i32> {
         None => builtin_repo_hygiene(),
     };
 
-    let facts = collect_opts(
+    // Resolve deed facts before touching the tree: a deed-reading policy
+    // with no deed input is refused (exit 2), never a silent pass.
+    let deed = crate::deed_input::resolve(opts.deed_ast, opts.no_deed, policy.needs_deed())?;
+
+    let mut facts = collect_opts(
         Path::new(opts.path),
         &CollectOptions {
             contents: policy.needs_content(),
@@ -42,6 +48,7 @@ pub fn run(opts: &FixOptions) -> Result<i32> {
         },
     )
     .with_context(|| format!("failed to collect facts from {}", opts.path))?;
+    facts.deed = deed;
     let evaluation = evaluate(&policy, &facts);
 
     let ctx = FixContext {

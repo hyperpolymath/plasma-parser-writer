@@ -179,6 +179,23 @@ fn eval_condition(condition: &Condition, instance: &Instance, facts: &FactSet) -
                     .unwrap_or(false)
             })
             .unwrap_or(false),
+        // Deed conditions (schema 0.2): false when no deed facts were
+        // supplied — callers must refuse to evaluate a deed-reading policy
+        // without them (`Policy::needs_deed`), so this never yields a silent
+        // pass at the CLI.
+        Condition::DeedArchetypeIs { archetype } => facts
+            .deed
+            .as_ref()
+            .and_then(|d| d.archetype.as_deref())
+            .is_some_and(|a| a == archetype),
+        Condition::InDeclaredWorkspace => match instance {
+            Instance::Path(p) => facts.deed.as_ref().is_some_and(|d| d.in_workspace(p)),
+            _ => false,
+        },
+        Condition::SubjectPathMatches { patterns } => match instance {
+            Instance::Path(p) => patterns.iter().any(|pat| glob_matches(pat, p)),
+            _ => false,
+        },
     }
 }
 
@@ -236,6 +253,10 @@ fn resource_exists(resource: &Resource, instance: &Instance, facts: &FactSet) ->
         Resource::GovernanceField { key } => facts.metadata.contains_key(key),
         // Rejected at load; defined as absent to keep evaluation total.
         Resource::Release => false,
+        Resource::SubjectFile => match instance {
+            Instance::Path(p) => facts.files.contains(p),
+            _ => false,
+        },
     }
 }
 
@@ -262,6 +283,7 @@ fn describe_resource(resource: &Resource) -> String {
         Resource::Manifest { path } => format!("manifest {path:?}"),
         Resource::GovernanceField { key } => format!("governance field {key:?}"),
         Resource::Release => "release".to_string(),
+        Resource::SubjectFile => "file".to_string(),
     }
 }
 
@@ -387,6 +409,7 @@ mod tests {
             metadata: BTreeMap::new(),
             git: Default::default(),
             file_contents: BTreeMap::new(),
+            deed: None,
         }
     }
 
@@ -742,5 +765,133 @@ action = { type = "present" }
         assert_eq!(compare_versions("1.0.0", "1.0"), Some(true));
         assert_eq!(compare_versions("2", "1.9.9"), Some(true));
         assert_eq!(compare_versions("garbage", "1.0"), None);
+    }
+
+    fn deed(archetype: Option<&str>, workspaces: &[&str]) -> crate::deed::DeedFacts {
+        crate::deed::DeedFacts {
+            archetype: archetype.map(str::to_string),
+            workspaces: workspaces
+                .iter()
+                .map(|p| crate::deed::Workspace {
+                    path: p.to_string(),
+                    archetype: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn test_deed_conditions_are_total_over_instances() {
+        let ws = Condition::InDeclaredWorkspace;
+        let arch = Condition::DeedArchetypeIs {
+            archetype: "docs".into(),
+        };
+        let spm = Condition::SubjectPathMatches {
+            patterns: vec!["**/third_party/**".into()],
+        };
+        let mut facts = facts_with(&["w/a.rs", "third_party/b.rs"], &[]);
+        let instances = [
+            Instance::Repo,
+            Instance::Metadata("version".into()),
+            Instance::Path("w/a.rs".into()),
+            Instance::Path("third_party/b.rs".into()),
+            Instance::Path("".into()),
+        ];
+        // No deed facts: deed conditions are false everywhere.
+        for i in &instances {
+            assert!(!eval_condition(&ws, i, &facts));
+            assert!(!eval_condition(&arch, i, &facts));
+        }
+        facts.deed = Some(deed(Some("docs"), &["w"]));
+        // Non-path instances: path conditions are false; archetype is a
+        // repo-level fact, true for every instance.
+        for i in &instances[..2] {
+            assert!(!eval_condition(&ws, i, &facts));
+            assert!(!eval_condition(&spm, i, &facts));
+            assert!(eval_condition(&arch, i, &facts));
+        }
+        assert!(eval_condition(&ws, &instances[2], &facts));
+        assert!(!eval_condition(&ws, &instances[3], &facts));
+        assert!(eval_condition(&spm, &instances[3], &facts));
+        assert!(!eval_condition(&spm, &instances[2], &facts));
+        // Archetype is case-sensitive, exact.
+        facts.deed = Some(deed(Some("Docs"), &[]));
+        assert!(!eval_condition(&arch, &Instance::Repo, &facts));
+        facts.deed = Some(deed(None, &[]));
+        assert!(!eval_condition(&arch, &Instance::Repo, &facts));
+    }
+
+    #[test]
+    fn test_excluded_is_never_reported() {
+        // Property: for the bundled docs-only rule, a file under a declared
+        // workspace or under third_party never yields a finding of any
+        // status, whatever else the tree holds.
+        let p = crate::schema::builtin_docs_only();
+        let files = [
+            "w/a.rs",
+            "w/deep/x/Cargo.toml",
+            "third_party/t.js",
+            "x/third_party/u.hs",
+            "wx/a.rs",
+            "src/lib.rs",
+            "README.adoc",
+        ];
+        let excluded = [
+            "w/a.rs",
+            "w/deep/x/Cargo.toml",
+            "third_party/t.js",
+            "x/third_party/u.hs",
+        ];
+        // Every subset of the files, to vary "whatever else".
+        for mask in 0u32..(1 << files.len()) {
+            let present: Vec<&str> = files
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, f)| *f)
+                .collect();
+            let mut facts = facts_with(&present, &[]);
+            facts.deed = Some(deed(Some("docs"), &["w"]));
+            let eval = evaluate(&p, &facts);
+            for f in &eval.findings {
+                assert!(
+                    !excluded.contains(&f.subject.as_str()),
+                    "excluded {} was reported (mask {mask:b})",
+                    f.subject
+                );
+            }
+            // Control: every present, non-excluded code file IS reported.
+            for f in ["wx/a.rs", "src/lib.rs"] {
+                assert_eq!(
+                    present.contains(&f),
+                    eval.findings.iter().any(|x| x.subject == f),
+                    "{f} (mask {mask:b})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_docs_only_evaluation_is_deterministic() {
+        let p = crate::schema::builtin_docs_only();
+        let mut facts = facts_with(&["a.rs", "b/package.json", "w/c.zig"], &[]);
+        facts.deed = Some(deed(Some("docs"), &["w"]));
+        let a = serde_json::to_string(&evaluate(&p, &facts)).unwrap();
+        let b = serde_json::to_string(&evaluate(&p, &facts)).unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn test_subject_file_resource() {
+        let facts = facts_with(&["a.rs"], &[]);
+        let r = Resource::SubjectFile;
+        assert!(resource_exists(&r, &Instance::Path("a.rs".into()), &facts));
+        assert!(!resource_exists(&r, &Instance::Path("b.rs".into()), &facts));
+        assert!(!resource_exists(&r, &Instance::Repo, &facts));
+        assert!(!resource_exists(
+            &r,
+            &Instance::Metadata("k".into()),
+            &facts
+        ));
     }
 }

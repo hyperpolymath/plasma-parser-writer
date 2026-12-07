@@ -68,11 +68,14 @@ Subjects (`type =`):
 
 Resources: `file {path}` (path may be a glob) · `header` ·
 `manifest {path}` · `governance-field {key}` · `release` (reserved).
+Schema 0.2 adds `subject-file`: the subject instance itself.
 
 Conditions: `true` · `not {of}` · `all {of: […]}` · `any {of: […]}` ·
 `repo-has-file {path}` · `has-spdx-header` · `spdx-license-is {expr}` ·
 `governance-flag-set {key, value}` · `version-at-least {version}` ·
 `file-matches-pattern {path, pattern}` (reserved).
+Schema 0.2 adds `deed-archetype-is {archetype}` · `in-declared-workspace` ·
+`subject-path-matches {patterns: [glob…]}`.
 
 Actions: `present` · `absent` · `valid` · `consistent-with {id}` (reserved).
 
@@ -83,7 +86,13 @@ Modalities: `obligation` · `prohibition` · `permission`.
 Every construct the v0 evaluator cannot give exact semantics to is rejected
 at **load**, never mid-evaluation (`plasma-engine/src/schema.rs`):
 
-* `schema_version` ≠ 0.1 → `UnsupportedSchemaVersion`
+* `schema_version` outside 0.1–0.2 → `UnsupportedSchemaVersion`. Minors are
+  additive: a 0.1 document loads unchanged under the 0.2 engine; a 0.2
+  construct (`subject-file`, `deed-archetype-is`, `in-declared-workspace`,
+  `subject-path-matches`) in a document that declares 0.1 →
+  `ConstructNeedsSchema`
+* a `subject-path-matches` glob that does not compile → `InvalidGlob` (a
+  malformed exclusion glob would otherwise exclude nothing, silently)
 * duplicate rule ids — collision-free across the *effective* base ids
   (base minus overridden) plus every overlay-added id, so a same-id
   replacement of an overridden rule is legal
@@ -140,6 +149,24 @@ reproduce identical facts:
   default snapshot is byte-identical to before (an additive wire change).
   `plasma check`/`fix` turn it on automatically iff the policy uses
   `file-matches-pattern`; `plasma facts --with-contents` forces it.
+* **Deed facts** (opt-in, schema 0.2): plasma does **not** parse deeds. The
+  caller runs the canonical parser (metadatastician/standards
+  `1-formats/deed/tools/deed_lint.js --ast-json FILE`) and passes its JSON
+  with `--deed-ast FILE` (`plasma facts`, `check`, `fix`). The pure
+  `plasma_engine::deed::parse_deed_ast` reads that AST, requires head
+  `praxis-deed`, and extracts the top-level `:archetype` string and the
+  `(workspaces (workspace :path "P" [:archetype "A"]) …)` list, normalised
+  (relative, `/`-separated, no `.`/`..`/empty component, one trailing `/`
+  stripped, whole-tree `.` refused) and sorted by path. Any shape outside
+  deed_lint's AST grammar, an ill-typed or duplicated `:archetype`, a
+  repeated `(workspaces …)`, a malformed or duplicated workspace is a typed
+  `DeedAstError` and exit 2 — never ignored. Comments are separators in the
+  deed grammar, so text inside a comment cannot reach the AST. When absent,
+  `deed` is omitted from serialized output: the default snapshot is
+  byte-identical to before. A policy that reads deed facts
+  (`Policy::needs_deed`) is refused (exit 2) unless the caller passes
+  `--deed-ast FILE` or asserts `--no-deed`, so a missing input is never a
+  silent pass.
 * All collections are `BTreeMap`/`BTreeSet`: iteration order, and therefore
   finding order, is deterministic. The fact set contains **no timestamps**.
 
@@ -171,8 +198,15 @@ reproduce identical facts:
 | `governance-flag-set k v` | metadata[k] = v (absent key ⇒ false)
 | `version-at-least v` | numeric dotted comparison of metadata["version"] against v; absent or non-numeric ⇒ false
 | `file-matches-pattern p re` | regex `re` matches file_contents[p]; ⇒ false when content for `p` was not collected (binary, oversized, or contents off). `re` compiles at load, so a bad regex is a load error, not a mid-run panic.
+| `deed-archetype-is a` | deed facts supplied ∧ deed.archetype = Some(a), exact and case-sensitive; ⇒ false without deed facts or without a declared archetype
+| `in-declared-workspace` | instance is a path f ∧ deed facts supplied ∧ ∃ w ∈ deed.workspaces. f = w.path ∨ f starts with w.path ++ "/" (per path component: `a/b` covers `a/b/x`, not `a/bc/x`)
+| `subject-path-matches ps` | instance is a path f ∧ ∃ p ∈ ps. glob(p, f); ⇒ false for non-path instances. Under `not` this is path exclusion: an excluded instance fails the condition, so it yields no finding of any status
 | `not / all / any` | strict boolean composition
 |===
+
+Resource `subject-file` (schema 0.2): exists ⇔ the instance is a path f ∧
+f ∈ files; valid ⇔ exists. A `file-pattern` rule with this resource
+obliges or prohibits the matched files themselves.
 
 Glob semantics: `glob::Pattern` over `/`-separated relative paths, with one
 extension: a `\**/` prefix also matches zero directories (`**/*.rs` matches

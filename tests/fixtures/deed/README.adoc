@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= Deed AST fixtures
+
+Each case directory holds a provisioning deed (`provisioning_praxis.deed`)
+and the AST the canonical parser emits for it
+(`provisioning_praxis.ast.json`): the output of
+
+[source,sh]
+----
+bun 1-formats/deed/tools/deed_lint.js --ast-json CASE/provisioning_praxis.deed
+----
+
+from https://github.com/metadatastician/standards[metadatastician/standards].
+Plasma reads only the `.ast.json` files; it never parses a `.deed`.
+
+[cols="1,3"]
+|===
+|Case |What it pins
+
+|`docs` |`:archetype "docs"`, no workspaces
+|`docs-workspaces` |`:archetype "docs"` with two declared workspaces (and a comment after the archetype value)
+|`comment` |the only `:archetype "docs"` text sits in comments: the AST has no archetype
+|`library` |`:archetype "library"`, plus a commented-out `:archetype "docs"`
+|`malformed/` |ASTs outside deed_lint's grammar (an untagged value; truncated JSON)
+|===
+
+== Provenance (read this)
+
+The `.ast.json` files were written from a reading of `deed_lint.js` at
+standards commit `209320ab9c16f56893bc713fb4df29c2131d183e` (its
+`validate()` returns `[head, items]` and `--ast-json` prints
+`JSON.stringify({ head, items })` plus a newline; comments are consumed by
+`Lexer.skipSep`). The session that wrote them was not permitted to run
+deed_lint.
+
+They have since been **verified against deed_lint output**. On 2026-12-07
+the parent orchestration session ran the ignored test
+`fixtures_match_canonical_deed_lint` at plasma commit `6d070bf`, with
+standards `209320a` and bun 1.4.4: 1 passed, 0 failed, exit 0. Its report:
+
+* deed_lint accepts all four fixture deeds: `docs`, `docs-workspaces`,
+  `comment` and `library`;
+* its `--ast-json` output is byte-identical to the committed `.ast.json`
+  files;
+* the `comment` deed carries `:archetype "docs"` only on comment lines 2
+  and 7, and the real AST has no archetype and no `"docs"`.
+
+This record was relayed by the parent session; the session that committed
+it did not re-run the test itself.
+
+The test stays `#[ignore]` so CI does not need a standards checkout. To
+re-run it after a fixture or deed_lint change:
+
+[source,sh]
+----
+PLASMA_DEED_LINT=/path/to/standards/1-formats/deed/tools/deed_lint.js \
+  cargo test --test docs_only -- --ignored
+----
+
+A CI job that checks out standards and sets `PLASMA_DEED_LINT` would make
+this check continuous; none exists yet.
