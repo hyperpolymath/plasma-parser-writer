@@ -18,6 +18,17 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 ==== Added
 
+* feat(engine): walk coverage as a typed fact. `+plasma facts --walk deep+`
+skips only `+.git+`, `+node_modules+`, `+target+`, `+third_party+` and
+`+vendor+`, and records `+coverage+` additively (the default snapshot is
+unchanged). Rules may declare `+requires_walk = "deep"+` (policy schema
+0.3). `+check+`/`+fix+` collect the strongest walk required and evaluate
+through `+evaluate_checked+`. `+plasma check --facts FILE+` refuses (exit 2)
+a snapshot that covers less than a rule needs, or whose coverage is
+inconsistent. `+docs-only-no-code+` now requires the deep walk and covers
+`+*.cjs+`, `+*.py+` and `+*.sh+` (owner rulings 2026-12-07). CI job
+`+deed-lint-fixtures+` checks the deed fixtures against the canonical
+`+deed_lint.js+` on every run.
 * feat(engine): the docs-only invariant as a typed rule —
 `+plasma-engine/policies/docs-only.plasma.toml+` (rule
 `+docs-only-no-code+`, SARIF `+plasma/docs-only-no-code+`). Deed facts

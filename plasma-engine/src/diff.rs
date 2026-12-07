@@ -180,6 +180,7 @@ mod tests {
             git: Default::default(),
             file_contents: BTreeMap::new(),
             deed: None,
+            coverage: None,
         }
     }
 

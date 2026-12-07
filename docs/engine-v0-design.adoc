@@ -86,11 +86,14 @@ Modalities: `obligation` · `prohibition` · `permission`.
 Every construct the v0 evaluator cannot give exact semantics to is rejected
 at **load**, never mid-evaluation (`plasma-engine/src/schema.rs`):
 
-* `schema_version` outside 0.1–0.2 → `UnsupportedSchemaVersion`. Minors are
-  additive: a 0.1 document loads unchanged under the 0.2 engine; a 0.2
+* `schema_version` outside 0.1–0.3 → `UnsupportedSchemaVersion`. Minors are
+  additive: older documents load unchanged under the 0.3 engine; a 0.2
   construct (`subject-file`, `deed-archetype-is`, `in-declared-workspace`,
-  `subject-path-matches`) in a document that declares 0.1 →
-  `ConstructNeedsSchema`
+  `subject-path-matches`) in a document that declares 0.1, or the 0.3 rule
+  field `requires_walk` in a document that declares 0.1 or 0.2 →
+  `ConstructNeedsSchema`. (An engine that predates `requires_walk` would
+  ignore the field and walk less than the rule needs; declaring 0.3 makes
+  such an engine refuse the document instead.)
 * a `subject-path-matches` glob that does not compile → `InvalidGlob` (a
   malformed exclusion glob would otherwise exclude nothing, silently)
 * duplicate rule ids — collision-free across the *effective* base ids
@@ -128,9 +131,33 @@ knowledge flows through the `FactSet`; the evaluator never touches the
 filesystem. Collection rules, pinned so an independent implementation can
 reproduce identical facts:
 
-* **Walk**: every regular file under the root; an entry is skipped when its
-  name starts with `.` or is one of `target`, `node_modules`, `vendor`,
-  `_build`, `deps`. Paths are recorded relative to the root, `/`-separated.
+* **Walk**: every regular file under the root, in one of two profiles
+  (`plasma_engine::WalkProfile`, ordered `standard < deep`). Symlinks are
+  not followed in either. Paths are recorded relative to the root,
+  `/`-separated.
+** `standard` (the default and the v0 walk): an entry is skipped when its
+   name starts with `.` or is one of `target`, `node_modules`, `vendor`,
+   `_build`, `deps`. Unreadable entries are dropped, as in v0.
+** `deep` (schema 0.3): an entry is skipped only when its name is one of
+   `.git`, `node_modules`, `target`, `third_party`, `vendor`, at any depth.
+   This is exactly the estate shell check's skip set. An IO error during a
+   deep walk fails the collection (`FactError::Walk`), so a deep snapshot
+   never covers less than it claims.
+* **Coverage** (additive): a non-standard walk is recorded in the snapshot as
+  `coverage: { walk, skipped }`, where `skipped` is the profile's exact
+  sorted skip set (`.*` stands for every dot-entry). It is omitted for the
+  standard walk, so the default snapshot is byte-identical to before; absent
+  coverage means the standard walk.
+* **Walk requirement**: a rule may declare `requires_walk = "deep"`
+  (schema 0.3). `plasma check` and `fix` collect the strongest walk any rule
+  declares (`Policy::required_walk`). They evaluate only through
+  `evaluate_checked`, which refuses (exit 2) facts that cover less than an
+  effective rule requires (`CoverageError::Insufficient`), or whose
+  recorded skip set disagrees with their profile
+  (`CoverageError::Inconsistent`). This matters for
+  `plasma check --facts FILE`, which evaluates a saved snapshot. That flag
+  is also refused for a policy that needs file contents or prose headers,
+  because a snapshot does not record whether those were collected.
 * **SPDX headers**: for files whose extension is in
   `plasma_parser::audit::header::AUDITABLE_EXTENSIONS`, the raw
   `SPDX-License-Identifier:` value from the first **15 lines**

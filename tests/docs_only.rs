@@ -264,25 +264,145 @@ fn third_party_is_excluded_at_any_depth() {
 }
 
 #[test]
-fn walk_skip_set_is_pinned() {
-    // Plasma's walk never sees these. .git, node_modules, target and vendor
-    // match the shell check; .github (any dot-dir), _build and deps are
-    // skipped by plasma but read by the shell check — a stated departure.
+fn deep_walk_skips_exactly_the_shell_set() {
+    // The deep walk skips only .git, node_modules, target, vendor and
+    // third_party, at any depth: the estate shell check's skip set.
     let skipped = [
         ".git/hooks/x.js",
-        ".github/scripts/x.js",
         "node_modules/p/index.js",
         "target/debug/x.rs",
         "vendor/c/lib.rs",
-        "_build/x.ex",
-        "deps/d/mix.exs",
+        "third_party/t/lib.rs",
         "docs/node_modules/q.js",
+        "a/b/third_party/u.py",
     ];
     let dir = tree(&[DOCS_TREE, &skipped].concat());
     assert_eq!(run(dir.path(), "docs"), (0, vec![]));
-    // Control: the same names one level off the skip set are seen.
-    let dir = tree(&[DOCS_TREE, &["github/scripts/x.js", "build/x.ex"]].concat());
-    assert_eq!(run(dir.path(), "docs").1.len(), 2);
+}
+
+#[test]
+fn deep_walk_sees_dot_dirs_build_and_deps() {
+    // The standard walk skipped these; the docs-only rule requires the deep
+    // walk, so each is now found (owner ruling 2026-12-07).
+    let seen = [
+        ".github/scripts/x.js",
+        ".tools/main.rs",
+        "_build/main.rs",
+        "deps/d/mix.exs",
+        "docs/.hidden/y.sh",
+    ];
+    let dir = tree(&[DOCS_TREE, &seen].concat());
+    let mut want: Vec<String> = seen.iter().map(|s| s.to_string()).collect();
+    want.sort();
+    assert_eq!(run(dir.path(), "docs"), (1, want));
+    // Control: a .git directory is still skipped.
+    let dir = tree(&[DOCS_TREE, &[".git/x.sh"]].concat());
+    assert_eq!(run(dir.path(), "docs"), (0, vec![]));
+}
+
+#[test]
+fn new_code_types_are_found() {
+    // Owner ruling 2026-12-07: *.cjs, *.py and *.sh are code.
+    let code = ["scripts/setup.sh", "tools/gen.py", "lib/x.cjs"];
+    let dir = tree(&[DOCS_TREE, &code].concat());
+    let mut want: Vec<String> = code.iter().map(|s| s.to_string()).collect();
+    want.sort();
+    assert_eq!(run(dir.path(), "docs"), (1, want));
+    // Control: near-misses are not code.
+    let dir = tree(&[DOCS_TREE, &["notes.shx", "a.pyc.txt", "x.cjs.md"]].concat());
+    assert_eq!(run(dir.path(), "docs"), (0, vec![]));
+}
+
+fn facts_snapshot(dir: &Path, walk: &str, deed: Option<&str>) -> tempfile::NamedTempFile {
+    let mut cmd = plasma();
+    cmd.args(["facts", dir.to_str().unwrap(), "--walk", walk]);
+    if let Some(case) = deed {
+        cmd.args(["--deed-ast", &ast(case)]);
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let f = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(f.path(), &out.stdout).unwrap();
+    f
+}
+
+fn check_snapshot(snapshot: &Path, extra: &[&str]) -> Output {
+    plasma()
+        .args([
+            "check",
+            "--policy",
+            &policy(),
+            "--format",
+            "json",
+            "--facts",
+        ])
+        .arg(snapshot)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn narrower_snapshot_is_a_typed_error() {
+    let dir = tree(&[DOCS_TREE, &[".tools/main.rs"]].concat());
+    // A standard-walk snapshot cannot show the deep coverage the rule needs.
+    let standard = facts_snapshot(dir.path(), "standard", Some("docs"));
+    let out = check_snapshot(standard.path(), &[]);
+    assert_eq!(out.status.code(), Some(2), "narrower snapshot must exit 2");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("requires the deep walk"), "{err}");
+    assert!(out.stdout.is_empty(), "no findings from a refused snapshot");
+
+    // Control: a deep snapshot of the same tree is accepted and finds it.
+    let deep = facts_snapshot(dir.path(), "deep", Some("docs"));
+    let out = check_snapshot(deep.path(), &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let eval: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(eval["findings"][0]["subject"], ".tools/main.rs");
+}
+
+#[test]
+fn forged_coverage_claim_is_a_typed_error() {
+    let dir = tree(DOCS_TREE);
+    let deep = facts_snapshot(dir.path(), "deep", Some("docs"));
+    let mut v: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(deep.path()).unwrap()).unwrap();
+    // Claim deep, but record a wider skip set.
+    v["coverage"]["skipped"]
+        .as_array_mut()
+        .unwrap()
+        .push("scripts".into());
+    std::fs::write(deep.path(), serde_json::to_vec(&v).unwrap()).unwrap();
+    let out = check_snapshot(deep.path(), &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("inconsistent"));
+}
+
+#[test]
+fn snapshot_deed_sources_are_unambiguous() {
+    let dir = tree(&[DOCS_TREE, &["src/lib.rs"]].concat());
+    // Snapshot without deed facts: the deed must still be supplied.
+    let bare = facts_snapshot(dir.path(), "deep", None);
+    assert_eq!(check_snapshot(bare.path(), &[]).status.code(), Some(2));
+    // Control: supplying it alongside the snapshot works.
+    let out = check_snapshot(bare.path(), &["--deed-ast", &ast("docs")]);
+    assert_eq!(out.status.code(), Some(1));
+    // Snapshot with deed facts plus --deed-ast: two sources, refused.
+    let with = facts_snapshot(dir.path(), "deep", Some("docs"));
+    let out = check_snapshot(with.path(), &["--deed-ast", &ast("library")]);
+    assert_eq!(out.status.code(), Some(2));
+    // --facts with an explicit path is a usage error.
+    let out = plasma()
+        .args(["check", dir.path().to_str().unwrap(), "--policy", &policy()])
+        .arg("--facts")
+        .arg(with.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
 }
 
 #[test]
@@ -328,6 +448,48 @@ fn default_snapshot_is_byte_identical_without_deed_ast() {
     assert_eq!(v["deed"]["archetype"], "docs");
     assert_eq!(v["deed"]["workspaces"][0]["path"], "examples/demo");
     assert_eq!(v["deed"]["workspaces"][1]["path"], "tools/site-gen");
+
+    // An explicit standard walk is the default: byte-identical, no coverage.
+    let out = plasma()
+        .current_dir(dir.path())
+        .args(["facts", ".", "--walk", "standard"])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, golden);
+
+    // `plasma check` with a policy that requires no walk does not change
+    // what is collected: repo-hygiene's verdict on this tree is as before.
+    let out = plasma()
+        .current_dir(dir.path())
+        .args(["check", ".", "--format", "json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["policy_id"], "repo-hygiene");
+
+    // Control: the deep walk records its coverage additively.
+    let out = plasma()
+        .current_dir(dir.path())
+        .args(["facts", ".", "--walk", "deep"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["coverage"]["walk"], "deep");
+    assert_eq!(
+        v["coverage"]["skipped"],
+        serde_json::json!([".git", "node_modules", "target", "third_party", "vendor"])
+    );
+}
+
+#[test]
+fn unknown_walk_is_a_usage_error() {
+    let dir = tree(DOCS_TREE);
+    let out = plasma()
+        .args(["facts", dir.path().to_str().unwrap(), "--walk", "shallow"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
 }
 
 #[test]

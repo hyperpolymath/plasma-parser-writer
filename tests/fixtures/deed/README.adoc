@@ -58,5 +58,7 @@ PLASMA_DEED_LINT=/path/to/standards/1-formats/deed/tools/deed_lint.js \
   cargo test --test docs_only -- --ignored
 ----
 
-A CI job that checks out standards and sets `PLASMA_DEED_LINT` would make
-this check continuous; none exists yet.
+CI runs it on every push and pull request:
+`.github/workflows/deed-lint-fixtures.yml` fetches standards at a pinned
+commit and a checksum-verified bun, sets `PLASMA_DEED_LINT`, and runs this
+test. Advance both pins together.

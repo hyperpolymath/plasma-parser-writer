@@ -24,6 +24,8 @@ pub enum FactError {
     MissingRoot(String),
     #[error("io error while collecting facts: {0}")]
     Io(#[from] std::io::Error),
+    #[error("deep walk could not read part of the tree: {0}")]
+    Walk(String),
 }
 
 /// Git facts read directly from `.git/HEAD` (no subprocess).
@@ -48,6 +50,83 @@ pub struct CollectOptions {
     /// Also record SPDX headers of prose files (`.adoc`, `.md`) in
     /// `spdx_headers`. Off by default so the standard snapshot is unchanged.
     pub prose_headers: bool,
+    /// Which walk to run. `Standard` (the default) is the pinned v0 walk;
+    /// `Deep` skips only the names in [`DEEP_SKIP`] and is recorded in the
+    /// snapshot's `coverage`.
+    pub walk: WalkProfile,
+}
+
+/// Names the deep walk skips, at any depth: exactly the estate shell
+/// check's skip set. Sorted.
+pub const DEEP_SKIP: [&str; 5] = [".git", "node_modules", "target", "third_party", "vendor"];
+
+/// Names the standard walk skips, at any depth, besides every name that
+/// starts with `.` (recorded as the pattern `.*`). Sorted.
+pub const STANDARD_SKIP: [&str; 5] = ["_build", "deps", "node_modules", "target", "vendor"];
+
+/// How much of the tree a fact collection walked. Ordered by coverage:
+/// `Standard < Deep`, and a rule that requires a profile is satisfied by
+/// that profile or a stronger one.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum WalkProfile {
+    /// The pinned v0 walk: skips every dot-entry plus [`STANDARD_SKIP`].
+    #[default]
+    Standard,
+    /// Skips only [`DEEP_SKIP`]; IO errors during the walk are errors, so a
+    /// deep snapshot never silently covers less than it claims.
+    Deep,
+}
+
+impl WalkProfile {
+    /// Whether the walk skips an entry with this name (at any depth).
+    pub fn skips(self, name: &str) -> bool {
+        match self {
+            WalkProfile::Standard => name.starts_with('.') || STANDARD_SKIP.contains(&name),
+            WalkProfile::Deep => DEEP_SKIP.contains(&name),
+        }
+    }
+
+    /// The skip set as recorded in [`Coverage::skipped`], sorted.
+    pub fn skipped(self) -> Vec<String> {
+        let mut v: Vec<String> = match self {
+            WalkProfile::Standard => std::iter::once(".*")
+                .chain(STANDARD_SKIP)
+                .map(str::to_string)
+                .collect(),
+            WalkProfile::Deep => DEEP_SKIP.iter().map(|s| s.to_string()).collect(),
+        };
+        v.sort();
+        v
+    }
+}
+
+impl std::fmt::Display for WalkProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WalkProfile::Standard => write!(f, "standard"),
+            WalkProfile::Deep => write!(f, "deep"),
+        }
+    }
+}
+
+/// What a snapshot's walk covered: the profile and its exact skip set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Coverage {
+    pub walk: WalkProfile,
+    /// Entry names skipped at any depth (`.*` = every dot-entry), sorted.
+    pub skipped: Vec<String>,
+}
+
+impl Coverage {
+    pub fn of(walk: WalkProfile) -> Coverage {
+        Coverage {
+            walk,
+            skipped: walk.skipped(),
+        }
+    }
 }
 
 /// A deterministic snapshot of repository state.
@@ -75,17 +154,22 @@ pub struct FactSet {
     /// snapshot is byte-identical to before this field existed (additive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deed: Option<DeedFacts>,
+    /// The walk this snapshot covered. Recorded only for a walk other than
+    /// the standard one, and omitted otherwise, so the default snapshot is
+    /// byte-identical to before this field existed (additive). Absent means
+    /// the standard walk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
 }
 
-/// Directory/file names skipped during the walk. Identical to the audit
-/// CLI's skip list; pinned in the design doc.
-fn skip_entry(name: &str) -> bool {
-    name.starts_with('.')
-        || name == "target"
-        || name == "node_modules"
-        || name == "vendor"
-        || name == "_build"
-        || name == "deps"
+impl FactSet {
+    /// The walk profile this snapshot covered (absent coverage = standard).
+    pub fn walk(&self) -> WalkProfile {
+        self.coverage
+            .as_ref()
+            .map(|c| c.walk)
+            .unwrap_or(WalkProfile::Standard)
+    }
 }
 
 /// Collect a lean [`FactSet`] from a repository tree (no file contents).
@@ -107,11 +191,21 @@ pub fn collect_opts(root: &Path, opts: &CollectOptions) -> Result<FactSet, FactE
         .into_iter()
         .filter_entry(|e| {
             // Never skip the root itself, whatever it is named.
-            e.depth() == 0 || !skip_entry(e.file_name().to_str().unwrap_or(""))
+            e.depth() == 0 || !opts.walk.skips(e.file_name().to_str().unwrap_or(""))
         })
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| match e {
+            Ok(e) => Some(Ok(e)),
+            // The standard walk keeps its v0 behaviour (unreadable entries
+            // are dropped). The deep walk refuses: its coverage claim would
+            // otherwise be false.
+            Err(err) if opts.walk == WalkProfile::Deep => Some(Err(err)),
+            Err(_) => None,
+        })
     {
+        let entry = entry.map_err(|err| FactError::Walk(err.to_string()))?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
         let rel = match entry.path().strip_prefix(root) {
             Ok(p) => p,
             Err(_) => continue,
@@ -163,6 +257,7 @@ pub fn collect_opts(root: &Path, opts: &CollectOptions) -> Result<FactSet, FactE
         git: read_git_facts(root),
         file_contents,
         deed: None,
+        coverage: (opts.walk != WalkProfile::Standard).then(|| Coverage::of(opts.walk)),
     })
 }
 
@@ -269,6 +364,74 @@ mod tests {
         .unwrap();
         let facts = collect(dir.path()).unwrap();
         assert_eq!(facts.metadata.get("version"), Some(&"1.2.3".to_string()));
+    }
+
+    #[test]
+    fn test_walk_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [
+            "a.rs",
+            ".tools/b.rs",
+            "_build/c.rs",
+            "deps/d.rs",
+            "third_party/e.rs",
+            "x/vendor/f.rs",
+            ".git/HEAD",
+        ] {
+            let p = dir.path().join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "x\n").unwrap();
+        }
+        let standard = collect(dir.path()).unwrap();
+        assert_eq!(
+            standard.files.iter().collect::<Vec<_>>(),
+            ["a.rs", "third_party/e.rs"]
+        );
+        assert_eq!(standard.coverage, None);
+        assert_eq!(standard.walk(), WalkProfile::Standard);
+
+        let deep = collect_opts(
+            dir.path(),
+            &CollectOptions {
+                walk: WalkProfile::Deep,
+                ..CollectOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            deep.files.iter().collect::<Vec<_>>(),
+            [".tools/b.rs", "_build/c.rs", "a.rs", "deps/d.rs"]
+        );
+        assert_eq!(deep.coverage, Some(Coverage::of(WalkProfile::Deep)));
+        // The deep walk sees a superset of the standard walk's files, except
+        // for third_party, which only the deep walk skips.
+        for f in &standard.files {
+            assert!(deep.files.contains(f) || f.starts_with("third_party/"));
+        }
+        // Serialized coverage is additive and round-trips.
+        let json = serde_json::to_string(&deep).unwrap();
+        assert!(json.contains("\"coverage\""));
+        assert!(!serde_json::to_string(&standard)
+            .unwrap()
+            .contains("coverage"));
+        assert_eq!(serde_json::from_str::<FactSet>(&json).unwrap(), deep);
+    }
+
+    #[test]
+    fn test_skip_sets_are_sorted_and_exact() {
+        assert_eq!(
+            WalkProfile::Deep.skipped(),
+            [".git", "node_modules", "target", "third_party", "vendor"]
+        );
+        assert_eq!(
+            WalkProfile::Standard.skipped(),
+            [".*", "_build", "deps", "node_modules", "target", "vendor"]
+        );
+        assert!(WalkProfile::Standard < WalkProfile::Deep);
+        assert!(WalkProfile::Deep.skips(".git"));
+        assert!(!WalkProfile::Deep.skips(".github"));
+        assert!(!WalkProfile::Deep.skips("third_partyx"));
+        assert!(WalkProfile::Standard.skips(".github"));
     }
 
     #[test]

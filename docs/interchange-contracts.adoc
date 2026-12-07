@@ -62,6 +62,16 @@ deterministic view of repository state the evaluator sees.
   is byte-identical to before this field existed (pinned by a byte
   comparison in `tests/docs_only.rs`). Contract 2 (`plasma diff`) does not
   yet compare `deed`.
+* `coverage` is an **additive** object written only by a non-standard walk
+  (`plasma facts --walk deep`, or `check`/`fix` for a policy with a rule
+  that declares `requires_walk = "deep"`):
+  `{ "walk": "deep", "skipped": [".git", "node_modules", "target",
+  "third_party", "vendor"] }`. `skipped` is the profile's exact skip set,
+  sorted. Absent coverage means the standard walk (skips `.*`, `_build`,
+  `deps`, `node_modules`, `target`, `vendor`). The default snapshot is
+  therefore byte-identical to before this field existed. Consumers and
+  `plasma check --facts` refuse a snapshot whose recorded skip set does not
+  match its `walk`. Contract 2 does not yet compare `coverage`.
 
 **Verification protocol:** snapshot before an agent runs
 (`plasma facts . > before.json`), snapshot after, then apply contract 2.

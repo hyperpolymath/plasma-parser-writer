@@ -410,6 +410,7 @@ mod tests {
             git: Default::default(),
             file_contents: BTreeMap::new(),
             deed: None,
+            coverage: None,
         }
     }
 
@@ -824,24 +825,20 @@ action = { type = "present" }
     #[test]
     fn test_excluded_is_never_reported() {
         // Property: for the bundled docs-only rule, a file under a declared
-        // workspace or under third_party never yields a finding of any
-        // status, whatever else the tree holds.
+        // workspace never yields a finding of any status, whatever else the
+        // tree holds. (third_party is skipped by the deep walk itself, so it
+        // never reaches the fact set; see tests/docs_only.rs.)
         let p = crate::schema::builtin_docs_only();
         let files = [
             "w/a.rs",
             "w/deep/x/Cargo.toml",
-            "third_party/t.js",
-            "x/third_party/u.hs",
+            "w/.hidden/s.sh",
+            "w/q.py",
             "wx/a.rs",
             "src/lib.rs",
             "README.adoc",
         ];
-        let excluded = [
-            "w/a.rs",
-            "w/deep/x/Cargo.toml",
-            "third_party/t.js",
-            "x/third_party/u.hs",
-        ];
+        let excluded = ["w/a.rs", "w/deep/x/Cargo.toml", "w/.hidden/s.sh", "w/q.py"];
         // Every subset of the files, to vary "whatever else".
         for mask in 0u32..(1 << files.len()) {
             let present: Vec<&str> = files
@@ -852,7 +849,8 @@ action = { type = "present" }
                 .collect();
             let mut facts = facts_with(&present, &[]);
             facts.deed = Some(deed(Some("docs"), &["w"]));
-            let eval = evaluate(&p, &facts);
+            facts.coverage = Some(crate::facts::Coverage::of(crate::facts::WalkProfile::Deep));
+            let eval = crate::coverage::evaluate_checked(&p, &facts).unwrap();
             for f in &eval.findings {
                 assert!(
                     !excluded.contains(&f.subject.as_str()),

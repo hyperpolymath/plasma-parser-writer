@@ -8,7 +8,7 @@
 // rules carry an explicit severity, and the condition vocabulary is
 // license-agnostic.
 
-use crate::{eval::glob_matches, finding::Severity};
+use crate::{eval::glob_matches, facts::WalkProfile, finding::Severity};
 use plasma_parser::audit::header::PROSE_EXTENSIONS;
 use serde::{Deserialize, Serialize};
 
@@ -196,6 +196,11 @@ pub struct Rule {
     pub rationale: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The walk coverage this rule needs (schema 0.3). Collection runs the
+    /// strongest walk any loaded rule requires; a snapshot that covers less
+    /// is a typed error, never a silently narrower scan. `None` = standard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_walk: Option<WalkProfile>,
 }
 
 /// An overlay effect: how an overlay extends or modifies the base rules.
@@ -251,6 +256,31 @@ impl Policy {
             .iter()
             .chain(added)
             .any(|r| condition_needs_content(&r.condition))
+    }
+}
+
+impl Policy {
+    /// Every rule the policy declares: base rules (overridden ones included)
+    /// followed by overlay-added rules.
+    fn all_rules(&self) -> impl Iterator<Item = &Rule> {
+        let added = self
+            .overlays
+            .iter()
+            .flat_map(|o| &o.effects)
+            .flat_map(|e| match e {
+                OverlayEffect::AddRules { rules } => rules.as_slice(),
+                _ => &[],
+            });
+        self.rules.iter().chain(added)
+    }
+
+    /// The strongest walk any rule requires (`Standard` when none declares
+    /// one). Collection must run at least this walk.
+    pub fn required_walk(&self) -> WalkProfile {
+        self.all_rules()
+            .filter_map(|r| r.requires_walk)
+            .max()
+            .unwrap_or_default()
     }
 }
 

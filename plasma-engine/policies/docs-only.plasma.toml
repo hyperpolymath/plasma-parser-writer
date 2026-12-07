@@ -15,16 +15,20 @@
 # refuses to evaluate this policy with neither flag, so a missing input is
 # an error, never a pass.
 #
-# Walk skip set (see docs/engine-v0-design.adoc): plasma never sees entries
-# named `.*`, `target`, `node_modules`, `vendor`, `_build` or `deps`, at any
-# depth. This policy additionally excludes `third_party` at any depth, which
-# together covers the shell check's skip set (.git, node_modules, target,
-# vendor, third_party). Files under `.*`, `_build` and `deps` other than
-# `.git` are NOT checked by plasma although the shell check reads them.
+# Walk coverage (see docs/engine-v0-design.adoc): the rule requires the deep
+# walk, which skips only `.git`, `node_modules`, `target`, `vendor` and
+# `third_party`, at any depth: exactly the shell check's skip set. So it sees
+# `.github/`, `.tools/`, `_build/` and `deps/`. `plasma check` collects the deep
+# walk for it; a snapshot passed with `--facts` that covers less is a typed
+# error (exit 2), never a narrower scan. Symlinks are not followed.
+#
+# Code types (owner rulings 2026-12-07): the markers and extensions below,
+# including `*.cjs`, `*.py` and `*.sh`. Template shell scripts under
+# `scripts/` therefore need a declared workspace, or removal, in a docs repo.
 
-schema_version = { major = 0, minor = 2 }
+schema_version = { major = 0, minor = 3 }
 id = "docs-only"
-version = { major = 0, minor = 1 }
+version = { major = 0, minor = 2 }
 
 [[rules]]
 id = "docs-only-no-code"
@@ -38,14 +42,15 @@ subject = { type = "file-pattern", patterns = [
   # Source extensions (*.affine is both a marker and a source extension)
   "**/*.rs", "**/*.idr", "**/*.jl", "**/*.zig", "**/*.ex", "**/*.exs",
   "**/*.gleam", "**/*.ml", "**/*.mli", "**/*.hs", "**/*.affine",
-  "**/*.js", "**/*.mjs", "**/*.adb", "**/*.ads",
+  "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.adb", "**/*.ads",
+  "**/*.py", "**/*.sh",
 ] }
 resource = { type = "subject-file" }
 condition = { type = "all", of = [
   { type = "deed-archetype-is", archetype = "docs" },
   { type = "not", of = { type = "in-declared-workspace" } },
-  { type = "not", of = { type = "subject-path-matches", patterns = ["**/third_party/**"] } },
 ] }
 action = { type = "present" }
+requires_walk = "deep"
 rationale = "The provisioning deed declares this a docs repository: code belongs only in a declared sub-workspace."
 source = "estate docs-only invariant (owner ruling 2026-12-07); provisioning_praxis.deed :archetype / (workspaces …)"
