@@ -85,7 +85,7 @@ on `deed-archetype-is`, `in-declared-workspace`, `in-declared-tooling` and
 `subject-path-matches` terminates without panic for every (condition, instance, facts), is false
 whenever deed facts are absent (deed conditions) or the instance is not a
 path (path conditions), and depends on nothing but its arguments
-|`plasma_engine::eval::{eval_condition, glob_matches_strict}`, `plasma_engine::deed::{DeedFacts::in_workspace, DeedFacts::in_tooling, path_under}`
+|`plasma_engine::eval::{eval_condition, glob_matches_strict, match_components, match_component}`, `plasma_engine::deed::{DeedFacts::in_workspace, DeedFacts::in_tooling, path_under}`
 |Pearlite model of `Instance` and `DeedFacts`; `ensures` relating each
 variant to its denotation in `docs/engine-v0-design.adoc`; `path_under`
 specified per path component; `glob_matches_strict` specified against a

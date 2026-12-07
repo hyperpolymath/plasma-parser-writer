@@ -559,6 +559,7 @@ fn tooling_globs_do_not_reach_dotfiles() {
             &[
                 "tools/ok.sh",
                 "tools/.hidden.sh",
+                "tools/.sh",
                 "deep/d/x.sh",
                 "deep/.d/x.sh",
                 "dot/.spelled.sh",
@@ -568,7 +569,14 @@ fn tooling_globs_do_not_reach_dotfiles() {
     );
     assert_eq!(
         run(dir.path(), "tooling-dotfiles"),
-        (1, vec!["deep/.d/x.sh".into(), "tools/.hidden.sh".into()])
+        (
+            1,
+            vec![
+                "deep/.d/x.sh".into(),
+                "tools/.hidden.sh".into(),
+                "tools/.sh".into(),
+            ]
+        )
     );
     // Control: without the hidden files, the same deed reports nothing.
     let dir = tree(
