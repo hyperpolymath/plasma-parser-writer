@@ -412,6 +412,39 @@ fn read_tooling_set(items: &[DeedItem]) -> Result<ToolingSet, DeedAstError> {
     })
 }
 
+/// Read the items of `(workspaces (workspace …) …)`.
+fn read_workspaces(items: &[DeedItem]) -> Result<Vec<Workspace>, DeedAstError> {
+    items
+        .iter()
+        .map(|ws| match ws {
+            DeedItem::Clause { head, items } if head == "workspace" => read_workspace(items),
+            DeedItem::Clause { head, .. } => {
+                Err(DeedAstError::UnexpectedInWorkspaces(format!("({head} …)")))
+            }
+            DeedItem::Field { key, .. } => {
+                Err(DeedAstError::UnexpectedInWorkspaces(format!(":{key}")))
+            }
+        })
+        .collect()
+}
+
+/// Read the items of `(tooling (set …) …)`.
+fn read_tooling(items: &[DeedItem]) -> Result<Vec<ToolingSet>, DeedAstError> {
+    let only_sets = |got: String| {
+        DeedAstError::BadTooling(format!(
+            "(tooling …) may contain only (set …) clauses, got {got}"
+        ))
+    };
+    items
+        .iter()
+        .map(|set| match set {
+            DeedItem::Clause { head, items } if head == "set" => read_tooling_set(items),
+            DeedItem::Clause { head, .. } => Err(only_sets(format!("({head} …)"))),
+            DeedItem::Field { key, .. } => Err(only_sets(format!(":{key}"))),
+        })
+        .collect()
+}
+
 /// Read deed facts from `deed_lint.js --ast-json` output. Pure and total:
 /// returns facts or a typed error for every input.
 pub fn parse_deed_ast(json: &str) -> Result<DeedFacts, DeedAstError> {
@@ -459,19 +492,7 @@ pub fn parse_deed_ast(json: &str) -> Result<DeedFacts, DeedAstError> {
                     return Err(DeedAstError::DuplicateWorkspaces);
                 }
                 saw_workspaces = true;
-                for ws in items {
-                    match ws {
-                        DeedItem::Clause { head, items } if head == "workspace" => {
-                            facts.workspaces.push(read_workspace(items)?);
-                        }
-                        DeedItem::Clause { head, .. } => {
-                            return Err(DeedAstError::UnexpectedInWorkspaces(format!("({head} …)")))
-                        }
-                        DeedItem::Field { key, .. } => {
-                            return Err(DeedAstError::UnexpectedInWorkspaces(format!(":{key}")))
-                        }
-                    }
-                }
+                facts.workspaces = read_workspaces(items)?;
             }
             DeedItem::Clause { head, items } if head == "tooling" => {
                 if saw_tooling {
@@ -480,23 +501,7 @@ pub fn parse_deed_ast(json: &str) -> Result<DeedFacts, DeedAstError> {
                     ));
                 }
                 saw_tooling = true;
-                for set in items {
-                    match set {
-                        DeedItem::Clause { head, items } if head == "set" => {
-                            facts.tooling.push(read_tooling_set(items)?);
-                        }
-                        DeedItem::Clause { head, .. } => {
-                            return Err(DeedAstError::BadTooling(format!(
-                                "(tooling …) may contain only (set …) clauses, got ({head} …)"
-                            )))
-                        }
-                        DeedItem::Field { key, .. } => {
-                            return Err(DeedAstError::BadTooling(format!(
-                                "(tooling …) may contain only (set …) clauses, got :{key}"
-                            )))
-                        }
-                    }
-                }
+                facts.tooling = read_tooling(items)?;
             }
             // Other fields and clauses belong to other consumers
             // (provision-lib.sh); they were shape-checked above.
