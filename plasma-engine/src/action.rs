@@ -219,6 +219,7 @@ mod tests {
             metadata: BTreeMap::new(),
             git: Default::default(),
             file_contents: BTreeMap::new(),
+            deed: None,
         }
     }
 

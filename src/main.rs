@@ -18,6 +18,7 @@ use clap::{Parser, Subcommand};
 mod audit;
 mod badge;
 mod check;
+mod deed_input;
 mod diff_cmd;
 mod facts_cmd;
 mod fix;
@@ -55,6 +56,12 @@ enum Commands {
         /// Include satisfied (pass) findings in the output
         #[arg(long)]
         verbose: bool,
+        /// Provisioning-deed AST (JSON from deed_lint.js --ast-json)
+        #[arg(long, value_name = "FILE")]
+        deed_ast: Option<String>,
+        /// Assert the repository has no provisioning deed
+        #[arg(long, conflicts_with = "deed_ast")]
+        no_deed: bool,
     },
 
     /// Plan or apply corrective actions for policy violations.
@@ -80,6 +87,12 @@ enum Commands {
         /// Output format: human or json
         #[arg(long, default_value = "human")]
         format: String,
+        /// Provisioning-deed AST (JSON from deed_lint.js --ast-json)
+        #[arg(long, value_name = "FILE")]
+        deed_ast: Option<String>,
+        /// Assert the repository has no provisioning deed
+        #[arg(long, conflicts_with = "deed_ast")]
+        no_deed: bool,
     },
 
     /// Dump the deterministic fact snapshot for a repository (JSON).
@@ -93,6 +106,9 @@ enum Commands {
         /// Also record SPDX headers of prose files (.adoc, .md)
         #[arg(long)]
         with_prose_headers: bool,
+        /// Add provisioning-deed facts from this AST (JSON from deed_lint.js --ast-json)
+        #[arg(long, value_name = "FILE")]
+        deed_ast: Option<String>,
     },
 
     /// Compare two fact snapshots (exit 0 identical, 1 differ).
@@ -190,6 +206,8 @@ fn run(cli: Cli) -> Result<()> {
             severity,
             quiet,
             verbose,
+            deed_ast,
+            no_deed,
         } => {
             let code = check::run(&check::CheckOptions {
                 path: &path,
@@ -198,6 +216,8 @@ fn run(cli: Cli) -> Result<()> {
                 severity: &severity,
                 quiet,
                 verbose,
+                deed_ast: deed_ast.as_deref(),
+                no_deed,
             })?;
             if code != 0 {
                 std::process::exit(code);
@@ -211,6 +231,8 @@ fn run(cli: Cli) -> Result<()> {
             apply,
             no_backup,
             format,
+            deed_ast,
+            no_deed,
         } => {
             let code = fix::run(&fix::FixOptions {
                 path: &path,
@@ -220,6 +242,8 @@ fn run(cli: Cli) -> Result<()> {
                 apply_changes: apply,
                 backup: !no_backup,
                 format: &format,
+                deed_ast: deed_ast.as_deref(),
+                no_deed,
             })?;
             if code != 0 {
                 std::process::exit(code);
@@ -229,8 +253,14 @@ fn run(cli: Cli) -> Result<()> {
             path,
             with_contents,
             with_prose_headers,
+            deed_ast,
         } => {
-            facts_cmd::run(&path, with_contents, with_prose_headers)?;
+            facts_cmd::run(
+                &path,
+                with_contents,
+                with_prose_headers,
+                deed_ast.as_deref(),
+            )?;
         }
         Commands::Diff {
             before,

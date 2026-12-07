@@ -1,0 +1,17 @@
+{
+  "root": ".",
+  "files": [
+    "LICENSE",
+    "README.adoc",
+    "docs/a/b/c/Cargo.toml",
+    "src/lib.rs"
+  ],
+  "spdx_headers": {
+    "docs/a/b/c/Cargo.toml": null,
+    "src/lib.rs": "MPL-2.0"
+  },
+  "metadata": {},
+  "git": {
+    "is_repo": false
+  }
+}

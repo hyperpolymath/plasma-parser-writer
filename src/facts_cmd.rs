@@ -9,8 +9,16 @@ use anyhow::{Context, Result};
 use plasma_engine::{collect_opts, CollectOptions};
 use std::path::Path;
 
-pub fn run(path: &str, with_contents: bool, with_prose_headers: bool) -> Result<()> {
-    let facts = collect_opts(
+pub fn run(
+    path: &str,
+    with_contents: bool,
+    with_prose_headers: bool,
+    deed_ast: Option<&str>,
+) -> Result<()> {
+    // Without --deed-ast the snapshot is byte-identical to before deed facts
+    // existed (the `deed` field is omitted when absent).
+    let deed = crate::deed_input::resolve(deed_ast, false, false)?;
+    let mut facts = collect_opts(
         Path::new(path),
         &CollectOptions {
             contents: with_contents,
@@ -18,6 +26,7 @@ pub fn run(path: &str, with_contents: bool, with_prose_headers: bool) -> Result<
         },
     )
     .with_context(|| format!("failed to collect facts from {path}"))?;
+    facts.deed = deed;
     println!("{}", serde_json::to_string_pretty(&facts)?);
     Ok(())
 }
