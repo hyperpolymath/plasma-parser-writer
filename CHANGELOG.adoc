@@ -16,6 +16,20 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === [Unreleased]
 
+==== Added
+
+* feat(engine): the docs-only invariant as a typed rule —
+`+plasma-engine/policies/docs-only.plasma.toml+` (rule
+`+docs-only-no-code+`, SARIF `+plasma/docs-only-no-code+`). Deed facts
+come from the canonical parser's AST (`+deed_lint.js --ast-json+`) via
+`+--deed-ast FILE+` on `+plasma facts+`/`+check+`/`+fix+`, read by the
+pure `+plasma_engine::deed::parse_deed_ast+`; a malformed AST is a typed
+error. Additive `+FactSet.deed+`, omitted when absent, so the default
+snapshot is byte-identical. Policy schema 0.2 (0.1 still loads): conditions
+`+deed-archetype-is+`, `+in-declared-workspace+`, `+subject-path-matches+`
+and resource `+subject-file+`. A deed-reading policy with neither
+`+--deed-ast+` nor `+--no-deed+` exits 2.
+
 === [0.6.0] - 2026-07-17
 
 ==== Added

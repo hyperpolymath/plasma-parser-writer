@@ -52,6 +52,16 @@ deterministic view of repository state the evaluator sees.
   Omitted from output when empty, so the default snapshot above is
   byte-identical to before this field existed. Only valid-UTF-8 files up to
   1 MiB are included.
+* `deed` — an **opt-in, additive** object (`plasma facts --deed-ast FILE`,
+  where FILE is the output of the canonical
+  `deed_lint.js --ast-json` on `provisioning_praxis.deed`):
+  `{ "archetype": "docs", "workspaces": [ { "path": "tools/x",
+  "archetype": "tool" } ] }`. `archetype` (and a workspace's `archetype`)
+  is omitted when the deed declares none; `workspaces` is sorted by path.
+  Omitted from output when no deed AST is given, so the default snapshot
+  is byte-identical to before this field existed (pinned by a byte
+  comparison in `tests/docs_only.rs`). Contract 2 (`plasma diff`) does not
+  yet compare `deed`.
 
 **Verification protocol:** snapshot before an agent runs
 (`plasma facts . > before.json`), snapshot after, then apply contract 2.

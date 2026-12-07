@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MPL-2.0
+# docs-only — the estate's docs-archetype invariant, as a typed rule.
+#
+# A repository whose provisioning deed
+# (.machine_readable/descriptiles/provisioning_praxis.deed) DECLARES
+# `:archetype "docs"` holds no code anywhere in the tree, except under the
+# sub-workspaces the deed declares: (workspaces (workspace :path "P" …) …).
+#
+# Deed facts come from the canonical parser, never from plasma:
+#
+#   bun deed_lint.js --ast-json .machine_readable/descriptiles/provisioning_praxis.deed > deed.json
+#   plasma check . --policy docs-only.plasma.toml --deed-ast deed.json
+#
+# A repository with no provisioning deed asserts so with `--no-deed`; plasma
+# refuses to evaluate this policy with neither flag, so a missing input is
+# an error, never a pass.
+#
+# Walk skip set (see docs/engine-v0-design.adoc): plasma never sees entries
+# named `.*`, `target`, `node_modules`, `vendor`, `_build` or `deps`, at any
+# depth. This policy additionally excludes `third_party` at any depth, which
+# together covers the shell check's skip set (.git, node_modules, target,
+# vendor, third_party). Files under `.*`, `_build` and `deps` other than
+# `.git` are NOT checked by plasma although the shell check reads them.
+
+schema_version = { major = 0, minor = 2 }
+id = "docs-only"
+version = { major = 0, minor = 1 }
+
+[[rules]]
+id = "docs-only-no-code"
+modality = "prohibition"
+severity = "error"
+subject = { type = "file-pattern", patterns = [
+  # Build/package markers
+  "**/Cargo.toml", "**/*.ipkg", "**/Project.toml", "**/build.zig",
+  "**/mix.exs", "**/gleam.toml", "**/dune-project", "**/*.cabal",
+  "**/stack.yaml", "**/package.json",
+  # Source extensions (*.affine is both a marker and a source extension)
+  "**/*.rs", "**/*.idr", "**/*.jl", "**/*.zig", "**/*.ex", "**/*.exs",
+  "**/*.gleam", "**/*.ml", "**/*.mli", "**/*.hs", "**/*.affine",
+  "**/*.js", "**/*.mjs", "**/*.adb", "**/*.ads",
+] }
+resource = { type = "subject-file" }
+condition = { type = "all", of = [
+  { type = "deed-archetype-is", archetype = "docs" },
+  { type = "not", of = { type = "in-declared-workspace" } },
+  { type = "not", of = { type = "subject-path-matches", patterns = ["**/third_party/**"] } },
+] }
+action = { type = "present" }
+rationale = "The provisioning deed declares this a docs repository: code belongs only in a declared sub-workspace."
+source = "estate docs-only invariant (owner ruling 2026-12-07); provisioning_praxis.deed :archetype / (workspaces …)"
