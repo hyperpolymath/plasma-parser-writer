@@ -54,8 +54,12 @@ it did not re-run the test itself.
 
 The three tooling fixtures (`docs-tooling`, `tooling-commented`,
 `tooling-unknown-check`) were added later, also from a reading of
-deed_lint.js. Their first check against deed_lint output is the CI job
-below.
+deed_lint.js, and have since been **verified against deed_lint output**
+too. On 2026-12-07 the parent session ran the same ignored test at plasma
+commit `cba26a1`, with standards `209320a` and bun 1.4.4: 1 passed, exit 0.
+It reports that deed_lint accepts all seven fixture deeds and that its ASTs
+are byte-identical to the committed `.ast.json` files. This record, too,
+was relayed by the parent session and not re-run by the committing session.
 
 The test stays `#[ignore]` so CI does not need a standards checkout. To
 re-run it after a fixture or deed_lint change:
