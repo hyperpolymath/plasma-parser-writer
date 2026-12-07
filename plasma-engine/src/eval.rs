@@ -140,17 +140,20 @@ pub(crate) fn glob_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
-/// Shell-like glob matching for declared tooling paths: `*`, `?` and
-/// `[…]` never match `/`; a `**` component matches zero or more whole
-/// components. This is the semantics a shell-based tooling gate applies, so
-/// plasma never scopes out a file the gate would not check. A malformed
+/// Shell-like glob matching for declared tooling paths, as bash expands
+/// globs with `globstar` and without `dotglob`: `*`, `?` and `[…]` never
+/// match `/`; a `**` component matches zero or more whole components; and a
+/// path component that starts with `.` is matched only by a pattern
+/// component that spells the dot, so `*` and `**` never reach a dotfile or
+/// descend into a dot-directory. This is the semantics a shell-based tooling
+/// gate applies, so plasma never scopes out a file the gate would not check. A malformed
 /// pattern matches nothing (tooling globs are validated when the deed AST
 /// is read, so that cannot happen for deed facts).
 pub(crate) fn glob_matches_strict(pattern: &str, path: &str) -> bool {
     let opts = glob::MatchOptions {
         case_sensitive: true,
         require_literal_separator: true,
-        require_literal_leading_dot: false,
+        require_literal_leading_dot: true,
     };
     let matches = |pat: &str| {
         glob::Pattern::new(pat)
@@ -985,6 +988,29 @@ mod strict_glob_tests {
         assert!(m("a/**/b/**/c.sh", "a/b/y/c.sh"));
         // `**` is only special as a whole component.
         assert!(!m("scripts**/x.sh", "scripts/a/x.sh"));
+    }
+
+    #[test]
+    fn leading_dot_must_be_spelled() {
+        // bash without dotglob: `*` does not match a leading dot.
+        assert!(!m("tools/*.sh", "tools/.hidden.sh"));
+        assert!(m("tools/.*.sh", "tools/.hidden.sh"));
+        assert!(!m("*.sh", ".hidden.sh"));
+        assert!(!m("tools/?hidden.sh", "tools/.hidden.sh"));
+        assert!(!m("tools/[.]hidden.sh", "tools/.hidden.sh"));
+        // `**` does not descend into a dot-directory, through either the
+        // direct match or the zero-component collapse.
+        assert!(!m("tools/**/*.sh", "tools/.d/x.sh"));
+        assert!(!m("**/*.sh", ".d/x.sh"));
+        assert!(!m("**/x.sh", "a/.d/x.sh"));
+        assert!(m("tools/.d/*.sh", "tools/.d/x.sh"));
+        assert!(m("tools/.d/**/*.sh", "tools/.d/e/x.sh"));
+        // Controls: ordinary names are unaffected, and a dot elsewhere in a
+        // component is not a leading dot.
+        assert!(m("tools/*.sh", "tools/visible.sh"));
+        assert!(m("tools/**/*.sh", "tools/d/x.sh"));
+        assert!(m("tools/*.sh", "tools/a.b.sh"));
+        assert!(m("**/*.sh", "x.sh"));
     }
 
     #[test]

@@ -90,7 +90,7 @@ path (path conditions), and depends on nothing but its arguments
 variant to its denotation in `docs/engine-v0-design.adoc`; `path_under`
 specified per path component; `glob_matches_strict` specified against a
 shell-glob model (no `/` under `*`, `?`, `[…]`; `**` = zero or more
-components), so tooling never scopes out a file a shell gate would not see
+components; a leading `.` only where the pattern spells it), so tooling never scopes out a file a shell gate would not see
 |Verus spec of `path_under` (prefix-by-component), the strict-glob model
 and the four denotations
 |`OPEN`
