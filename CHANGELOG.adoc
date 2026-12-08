@@ -16,6 +16,16 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === [Unreleased]
 
+==== Fixed
+
+* fix(engine): tooling globs no longer reach dotfiles. `+glob_matches_strict+`
+sets `+require_literal_leading_dot+`, so, as in bash without `+dotglob+`,
+`+tools/*.sh+` does not cover `+tools/.hidden.sh+`, `+tools/*.*+` does not
+cover it either, `+*.sh+` does not match `+.sh+`, and `+**+` does not descend
+into dot-directories. The rule is enforced per path component in plasma,
+because glob 0.3.3 alone lets an empty `+*+` precede the dot. Before, plasma scoped such a file out as
+tooling while a bash tooling gate never checked it, so it passed silently.
+
 ==== Added
 
 * feat(engine): walk coverage as a typed fact. `+plasma facts --walk deep+`

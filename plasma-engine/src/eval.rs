@@ -140,38 +140,62 @@ pub(crate) fn glob_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
-/// Shell-like glob matching for declared tooling paths: `*`, `?` and
-/// `[…]` never match `/`; a `**` component matches zero or more whole
-/// components. This is the semantics a shell-based tooling gate applies, so
-/// plasma never scopes out a file the gate would not check. A malformed
-/// pattern matches nothing (tooling globs are validated when the deed AST
-/// is read, so that cannot happen for deed facts).
+/// Shell-like glob matching for declared tooling paths, as bash expands
+/// globs with `globstar` and without `dotglob`. Matching is per `/`
+/// component, so `*`, `?` and `[…]` never match `/`. A `**` component
+/// matches zero or more whole components. A path component that starts
+/// with `.` is matched only by a pattern component that itself starts with
+/// a literal `.`, so `*`, `?`, `[…]` and `**` never reach a dotfile or
+/// descend into a dot-directory.
+///
+/// The leading-dot rule is enforced here per component, not delegated to
+/// the `glob` crate: with `require_literal_leading_dot`, glob 0.3.3 still
+/// lets an empty `*` precede the dot, so `*.*` matched `.hidden.sh` and
+/// `*.sh` matched `.sh`. Bash matches neither. This is the semantics a
+/// shell-based tooling gate applies, so plasma never scopes out a file the
+/// gate would not check. A malformed pattern matches nothing (tooling globs
+/// are validated when the deed AST is read, so that cannot happen for deed
+/// facts).
 pub(crate) fn glob_matches_strict(pattern: &str, path: &str) -> bool {
+    let pat: Vec<&str> = pattern.split('/').collect();
+    let comps: Vec<&str> = path.split('/').collect();
+    match_components(&pat, &comps)
+}
+
+/// Match pattern components against path components (see
+/// [`glob_matches_strict`]). Recursion depth is bounded by the number of
+/// components on each side.
+fn match_components(pat: &[&str], comps: &[&str]) -> bool {
+    match (pat.split_first(), comps.split_first()) {
+        (None, None) => true,
+        (None, Some(_)) => false,
+        (Some((&"**", rest)), _) => {
+            // Zero components, or consume one non-dot component and retry.
+            match_components(rest, comps)
+                || comps
+                    .split_first()
+                    .is_some_and(|(c, tail)| !c.starts_with('.') && match_components(pat, tail))
+        }
+        (Some(_), None) => false,
+        (Some((p, prest)), Some((c, crest))) => {
+            match_component(p, c) && match_components(prest, crest)
+        }
+    }
+}
+
+/// Match one pattern component against one path component.
+fn match_component(p: &str, c: &str) -> bool {
+    if c.starts_with('.') && !p.starts_with('.') {
+        return false;
+    }
     let opts = glob::MatchOptions {
         case_sensitive: true,
         require_literal_separator: true,
-        require_literal_leading_dot: false,
+        require_literal_leading_dot: true,
     };
-    let matches = |pat: &str| {
-        glob::Pattern::new(pat)
-            .map(|p| p.matches_with(path, opts))
-            .unwrap_or(false)
-    };
-    if matches(pattern) {
-        return true;
-    }
-    // A `**` component also matches zero components: try each `**/` (and a
-    // trailing `/**`) collapsed, one at a time, recursively.
-    if let Some(i) = pattern.find("**/") {
-        let at_component = i == 0 || pattern[..i].ends_with('/');
-        if at_component {
-            let collapsed = format!("{}{}", &pattern[..i], &pattern[i + 3..]);
-            if glob_matches_strict(&collapsed, path) {
-                return true;
-            }
-        }
-    }
-    false
+    glob::Pattern::new(p)
+        .map(|g| g.matches_with(c, opts))
+        .unwrap_or(false)
 }
 
 /// Total condition semantics over (facts, instance).
@@ -985,6 +1009,37 @@ mod strict_glob_tests {
         assert!(m("a/**/b/**/c.sh", "a/b/y/c.sh"));
         // `**` is only special as a whole component.
         assert!(!m("scripts**/x.sh", "scripts/a/x.sh"));
+    }
+
+    #[test]
+    fn leading_dot_must_be_spelled() {
+        // bash without dotglob: `*` does not match a leading dot.
+        assert!(!m("tools/*.sh", "tools/.hidden.sh"));
+        assert!(m("tools/.*.sh", "tools/.hidden.sh"));
+        assert!(!m("*.sh", ".hidden.sh"));
+        assert!(!m("tools/?hidden.sh", "tools/.hidden.sh"));
+        assert!(!m("tools/[.]hidden.sh", "tools/.hidden.sh"));
+        // An empty `*` before the dot must not slip past the rule (glob 0.3.3
+        // alone allows it).
+        assert!(!m("tools/*.*", "tools/.hidden.sh"));
+        assert!(!m("*.*", ".x.sh"));
+        assert!(!m("tools/*.sh", "tools/.sh"));
+        assert!(!m("tools/**/*.*", "tools/a/.x.sh"));
+        assert!(!m("tools/*/x.sh", "tools/.d/x.sh"));
+        assert!(m("tools/.*", "tools/.sh"));
+        // `**` does not descend into a dot-directory, through either the
+        // direct match or the zero-component collapse.
+        assert!(!m("tools/**/*.sh", "tools/.d/x.sh"));
+        assert!(!m("**/*.sh", ".d/x.sh"));
+        assert!(!m("**/x.sh", "a/.d/x.sh"));
+        assert!(m("tools/.d/*.sh", "tools/.d/x.sh"));
+        assert!(m("tools/.d/**/*.sh", "tools/.d/e/x.sh"));
+        // Controls: ordinary names are unaffected, and a dot elsewhere in a
+        // component is not a leading dot.
+        assert!(m("tools/*.sh", "tools/visible.sh"));
+        assert!(m("tools/**/*.sh", "tools/d/x.sh"));
+        assert!(m("tools/*.sh", "tools/a.b.sh"));
+        assert!(m("**/*.sh", "x.sh"));
     }
 
     #[test]
