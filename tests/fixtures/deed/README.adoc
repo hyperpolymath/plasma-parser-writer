@@ -25,6 +25,7 @@ Plasma reads only the `.ast.json` files; it never parses a `.deed`.
 |`docs-tooling` |`:archetype "docs"` with two `(tooling (set …))` sets: shell `scripts/**/*.sh` and `build/just/*.sh`, js `tools/*.mjs`
 |`tooling-commented` |`:archetype "docs"`, with the only `(tooling …)` clause commented out: the AST has no tooling
 |`tooling-unknown-check` |a tooling set with `:check "python"`: deed_lint accepts it (it has no tooling semantics), plasma refuses it
+|`tooling-dotfiles` |shell set `tools/*.sh`, `deep/**/*.sh`, `dot/.*.sh`: a hidden script is matched only where a pattern spells the dot (bash without `dotglob`)
 |`malformed/` |ASTs outside deed_lint's grammar (an untagged value; truncated JSON)
 |===
 

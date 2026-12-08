@@ -549,6 +549,47 @@ fn commented_out_tooling_is_ignored() {
 }
 
 #[test]
+fn tooling_globs_do_not_reach_dotfiles() {
+    // tooling-dotfiles declares shell tools/*.sh, deep/**/*.sh, dot/.*.sh.
+    // As in bash without dotglob, `*` and `**` never match a leading dot,
+    // so a hidden script is product code unless a pattern spells the dot.
+    let dir = tree(
+        &[
+            DOCS_TREE,
+            &[
+                "tools/ok.sh",
+                "tools/.hidden.sh",
+                "tools/.sh",
+                "deep/d/x.sh",
+                "deep/.d/x.sh",
+                "dot/.spelled.sh",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        run(dir.path(), "tooling-dotfiles"),
+        (
+            1,
+            vec![
+                "deep/.d/x.sh".into(),
+                "tools/.hidden.sh".into(),
+                "tools/.sh".into(),
+            ]
+        )
+    );
+    // Control: without the hidden files, the same deed reports nothing.
+    let dir = tree(
+        &[
+            DOCS_TREE,
+            &["tools/ok.sh", "deep/d/x.sh", "dot/.spelled.sh"],
+        ]
+        .concat(),
+    );
+    assert_eq!(run(dir.path(), "tooling-dotfiles"), (0, vec![]));
+}
+
+#[test]
 fn unknown_tooling_check_is_an_error() {
     let dir = tree(&[DOCS_TREE, &["scripts/x.py"]].concat());
     let out = check(dir.path(), &["--deed-ast", &ast("tooling-unknown-check")]);
@@ -600,6 +641,7 @@ fn fixtures_match_canonical_deed_lint() {
         "docs-tooling",
         "tooling-commented",
         "tooling-unknown-check",
+        "tooling-dotfiles",
     ] {
         let dir = manifest().join("tests/fixtures/deed").join(case);
         let out = Command::new("bun")
