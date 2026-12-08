@@ -22,6 +22,7 @@ mod deed_input;
 mod diff_cmd;
 mod facts_cmd;
 mod fix;
+mod gather;
 mod init;
 mod migrate;
 mod policy_cmd;
@@ -62,6 +63,10 @@ enum Commands {
         /// Assert the repository has no provisioning deed
         #[arg(long, conflicts_with = "deed_ast")]
         no_deed: bool,
+        /// Evaluate this facts snapshot (JSON from `plasma facts`) instead of
+        /// walking a tree; refused if it covers less than a rule requires
+        #[arg(long, value_name = "FILE", conflicts_with = "path")]
+        facts: Option<String>,
     },
 
     /// Plan or apply corrective actions for policy violations.
@@ -109,6 +114,10 @@ enum Commands {
         /// Add provisioning-deed facts from this AST (JSON from deed_lint.js --ast-json)
         #[arg(long, value_name = "FILE")]
         deed_ast: Option<String>,
+        /// Walk profile: standard (the v0 walk) or deep (skips only .git,
+        /// node_modules, target, vendor, third_party; recorded as `coverage`)
+        #[arg(long, default_value = "standard")]
+        walk: String,
     },
 
     /// Compare two fact snapshots (exit 0 identical, 1 differ).
@@ -208,6 +217,7 @@ fn run(cli: Cli) -> Result<()> {
             verbose,
             deed_ast,
             no_deed,
+            facts,
         } => {
             let code = check::run(&check::CheckOptions {
                 path: &path,
@@ -218,6 +228,7 @@ fn run(cli: Cli) -> Result<()> {
                 verbose,
                 deed_ast: deed_ast.as_deref(),
                 no_deed,
+                facts: facts.as_deref(),
             })?;
             if code != 0 {
                 std::process::exit(code);
@@ -254,12 +265,14 @@ fn run(cli: Cli) -> Result<()> {
             with_contents,
             with_prose_headers,
             deed_ast,
+            walk,
         } => {
             facts_cmd::run(
                 &path,
                 with_contents,
                 with_prose_headers,
                 deed_ast.as_deref(),
+                &walk,
             )?;
         }
         Commands::Diff {

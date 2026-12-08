@@ -19,6 +19,7 @@
 pub mod action;
 pub mod apply;
 pub mod ast;
+pub mod coverage;
 pub mod deed;
 pub mod diff;
 pub mod eval;
@@ -33,10 +34,14 @@ pub use apply::{apply, ApplyOptions, ApplyOutcome};
 pub use ast::{
     ActionKind, Condition, Modality, Overlay, Policy, PolicyVersion, Resource, Rule, Subject,
 };
+pub use coverage::{evaluate_checked, verify_coverage, CoverageError};
 pub use deed::{parse_deed_ast, DeedAstError, DeedFacts, Workspace};
 pub use diff::{diff, FactsDiff, HeaderChange, MetadataChange};
 pub use eval::evaluate;
-pub use facts::{collect, collect_opts, CollectOptions, FactError, FactSet, GitFacts};
+pub use facts::{
+    collect, collect_opts, CollectOptions, Coverage, FactError, FactSet, GitFacts, WalkProfile,
+    DEEP_SKIP, STANDARD_SKIP,
+};
 pub use finding::{Evaluation, Finding, FindingStatus, Severity, Summary};
 pub use schema::{
     builtin_docs_only, builtin_repo_hygiene, load_policy, load_policy_str, PolicyFormat,

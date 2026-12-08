@@ -58,10 +58,24 @@ deterministic view of repository state the evaluator sees.
   `{ "archetype": "docs", "workspaces": [ { "path": "tools/x",
   "archetype": "tool" } ] }`. `archetype` (and a workspace's `archetype`)
   is omitted when the deed declares none; `workspaces` is sorted by path.
+  `tooling` (schema 0.3 deeds that declare it) is a sorted list of
+  `{ "paths": ["scripts/**/*.sh"], "check": "shell" }`, `check` being
+  `"shell"` or `"js"`. It is omitted when empty, so `deed` serializes as
+  before for a deed without tooling.
   Omitted from output when no deed AST is given, so the default snapshot
   is byte-identical to before this field existed (pinned by a byte
   comparison in `tests/docs_only.rs`). Contract 2 (`plasma diff`) does not
   yet compare `deed`.
+* `coverage` is an **additive** object written only by a non-standard walk
+  (`plasma facts --walk deep`, or `check`/`fix` for a policy with a rule
+  that declares `requires_walk = "deep"`):
+  `{ "walk": "deep", "skipped": [".git", "node_modules", "target",
+  "third_party", "vendor"] }`. `skipped` is the profile's exact skip set,
+  sorted. Absent coverage means the standard walk (skips `.*`, `_build`,
+  `deps`, `node_modules`, `target`, `vendor`). The default snapshot is
+  therefore byte-identical to before this field existed. Consumers and
+  `plasma check --facts` refuse a snapshot whose recorded skip set does not
+  match its `walk`. Contract 2 does not yet compare `coverage`.
 
 **Verification protocol:** snapshot before an agent runs
 (`plasma facts . > before.json`), snapshot after, then apply contract 2.

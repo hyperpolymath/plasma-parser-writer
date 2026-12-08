@@ -8,8 +8,8 @@
 
 use anyhow::{Context, Result};
 use plasma_engine::{
-    apply, builtin_repo_hygiene, collect_opts, evaluate, load_policy, plan, Action, ApplyOptions,
-    CollectOptions, FixContext,
+    apply, builtin_repo_hygiene, evaluate_checked, load_policy, plan, Action, ApplyOptions,
+    FixContext,
 };
 use std::path::Path;
 
@@ -36,20 +36,13 @@ pub fn run(opts: &FixOptions) -> Result<i32> {
         None => builtin_repo_hygiene(),
     };
 
-    // Resolve deed facts before touching the tree: a deed-reading policy
-    // with no deed input is refused (exit 2), never a silent pass.
-    let deed = crate::deed_input::resolve(opts.deed_ast, opts.no_deed, policy.needs_deed())?;
-
-    let mut facts = collect_opts(
-        Path::new(opts.path),
-        &CollectOptions {
-            contents: policy.needs_content(),
-            prose_headers: policy.needs_prose_headers(),
-        },
-    )
-    .with_context(|| format!("failed to collect facts from {}", opts.path))?;
-    facts.deed = deed;
-    let evaluation = evaluate(&policy, &facts);
+    let facts = crate::gather::gather(
+        &policy,
+        crate::gather::Source::Tree(opts.path),
+        opts.deed_ast,
+        opts.no_deed,
+    )?;
+    let evaluation = evaluate_checked(&policy, &facts)?;
 
     let ctx = FixContext {
         license: opts.license.to_string(),
