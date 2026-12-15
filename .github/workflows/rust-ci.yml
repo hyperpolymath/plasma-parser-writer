@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Rust CI — thin caller of the estate's strict Rust gate, which lives in
-# hyperpolymath/cicd-suite as a reusable workflow. Do not copy its jobs in
-# here: a copy freezes at one cicd-suite commit and never receives a fix.
+# hyperpolymath/proven-cicd-and-workflows as a reusable workflow. Do not copy its jobs in
+# here: a copy freezes at one proven-cicd-and-workflows commit and never receives a fix.
 #
 # The job id MUST stay `rust-ci`: the contexts `rust-ci / Cargo check +
 # clippy + fmt` and `rust-ci / Cargo test` are what branch rules already
@@ -15,7 +15,7 @@
 #
 # ⚠ DE-ONBOARDED from actions.lock, deliberately, like the estate-audit
 # caller: an onboarded cross-repo reusable startup-fails with zero jobs
-# under sha_pinning_required. cicd-suite/scripts/deonboard-workflow.sh
+# under sha_pinning_required. proven-cicd-and-workflows/scripts/deonboard-workflow.sh
 # reverses a re-onboarding.
 #
 # No `secrets:` line: the reusable consumes none.
@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   rust-ci:
-    uses: hyperpolymath/cicd-suite/.github/workflows/rust-ci.yml@bf7dd95cf49733019343ff485c2f45c6b261839c # cicd-suite main
+    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/rust-ci.yml@bf7dd95cf49733019343ff485c2f45c6b261839c # proven-cicd-and-workflows main
     # Inputs (all optional; defaults are the strict ones):
     #   working_directory: crates/cli   # sub-crate / monorepo
     #   toolchain: "1.85.0"             # default "auto": rust-toolchain.toml, else stable
