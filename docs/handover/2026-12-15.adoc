@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= Handover 2026-12-15: docs-only rule and tooling work (#121, #122, #123)
+:toc:
+
+== Scope and method
+
+This note records only what receipts show: merged PR numbers, merge SHAs, CI
+run results read from the GitHub API on 2026-12-15, and one local build.
+Each PR's body and file list were read; the code diffs were not re-audited.
+Nothing here is a new claim about correctness.
+
+Baseline: `main` at `9a24185` (#126).
+
+== Merged work
+
+[cols="1,3,3,2",options="header"]
+|===
+| PR | Title | Merge SHA | Merged (UTC)
+| #121 | feat(engine): docs-only invariant as a typed rule over canonical deed facts | `51e54e021a40a33b857ae413f42d318834941277` | 2026-12-07 16:33
+| #122 | feat(engine): walk coverage as a typed fact; docs-only requires the deep walk | `f218fc39857490ad2a347b7f82bcfd3e763cd202` | 2026-12-07 18:02
+| #123 | fix(engine): tooling globs must spell a leading dot, as bash does | `7efefddf139d8a244b9feba74a5851b5b6681fc9` | 2026-12-08 08:22
+|===
+
+=== #121: docs-only as a typed rule
+
+Per its description and file list (31 files, +1606/-13):
+
+* A deed whose top-level `:archetype` is `"docs"` may hold no code outside the
+  `(workspaces (workspace :path ...))` it declares. Rule `docs-only-no-code`
+  in `plasma-engine/policies/docs-only.plasma.toml`, severity error, SARIF id
+  `plasma/docs-only-no-code`.
+* Plasma does not parse deeds. `--deed-ast FILE` (on `facts`, `check`, `fix`)
+  takes the JSON from `deed_lint.js --ast-json`; `plasma_engine::deed::parse_deed_ast`
+  validates it and extracts archetype and workspaces. Malformed input exits 2.
+* New conditions `in-declared-workspace`, `subject-path-matches`,
+  `deed-archetype-is`; new resource `subject-file`; policy schema 0.2.
+* Fail-closed: a policy reading deed facts exits 2 without `--deed-ast` or `--no-deed`.
+* Deed facts are additive: the default snapshot is stated to be byte-identical
+  to `main` (golden file `tests/fixtures/facts-default-golden.json`).
+* Stated gap at the time: the standard walk skipped dot-dirs, `_build`, `deps`
+  (closed by #122).
+
+=== #122: walk coverage as a typed fact; tooling sets
+
+Per its description and file list (28 files, +1516/-161):
+
+* `WalkProfile` `standard < deep`. The deep walk skips exactly `.git`,
+  `node_modules`, `target`, `third_party`, `vendor`. A non-standard walk
+  records `coverage` in the snapshot; absent coverage means standard.
+* Rules may declare `requires_walk = "deep"` (policy schema 0.3). `check` and
+  `fix` evaluate through `evaluate_checked`; insufficient or inconsistent
+  coverage is a typed error, exit 2. `plasma check --facts FILE` evaluates a
+  saved snapshot under the same checks.
+* `docs-only-no-code` requires the deep walk, and `*.cjs`, `*.py`, `*.sh`
+  count as code.
+* Deed `(tooling (set :paths (...) :check "shell"|"js"))` becomes typed
+  `tooling` facts; new condition `in-declared-tooling`; tooling globs use
+  `glob_matches_strict` (`*`, `?`, `[...]` never match `/`; `**` spans components).
+* Adds `.github/workflows/deed-lint-fixtures.yml` and three tooling fixtures
+  (`docs-tooling`, `tooling-commented`, `tooling-unknown-check`).
+* Stated limit: the description names no estate repo that would newly fail,
+  from a code-search sample it calls limited evidence.
+
+=== #123: leading-dot rules for tooling globs
+
+Per its description and file list (8 files, +147/-30):
+
+* `glob_matches_strict` now requires a literal leading dot, as bash without
+  `dotglob`: `tools/*.sh` no longer covers `tools/.hidden.sh`, `**` does not
+  descend into dot-directories.
+* After review, matching is per `/` component, because glob 0.3.3 still let an
+  empty `*` precede the dot (`tools/*.*` matching `tools/.hidden.sh`).
+* Adds fixture `tooling-dotfiles` (the eighth deed fixture) and tests
+  `leading_dot_must_be_spelled`, `tooling_globs_do_not_reach_dotfiles`.
+* Coupling noted in the PR: the template tooling gate
+  (`rsr-template-repo#542`) must expand the same globs the same way.
+
+== Receipts
+
+=== Hub-run receipt (not re-run here)
+
+Recorded as stated by the hub session on 2026-12-08: the ignored test
+`fixtures_match_canonical_deed_lint` against `metadatastician/standards`
+`209320a` with bun 1.4.4 passed, all 7 fixtures byte-identical.
+
+* Source: hub report; not independently re-verified here.
+* The PR bodies of #121 and #122 relay the same kind of result (`6d070bf`:
+  4 fixtures; `cba26a1`: 7 fixtures). They say they were relayed and not re-run.
+* Count: after #123 the tree has 8 fixture deeds, not 7. A "7 fixtures" result
+  can only describe a commit before #123. Which commit the hub ran is not
+  recorded in what I was given.
+
+=== Re-run attempt: NOT executed
+
+I did not re-run the fixture test. The standards repository is outside this
+session's repository scope, so `deed_lint.js` at `209320a` could not be
+fetched. Independently, `main` does not currently build (see below), so the
+test could not run at `main` anyway. No pass is claimed from this session.
+
+=== CI on GitHub (`deed-lint-fixtures` job)
+
+[cols="2,2,2,2",options="header"]
+|===
+| Commit | Event | Result | Run
+| #121 head `d584952` | n/a | no run listed in the workflow-run query | n/a
+| #122 head `5ba1ba9` | pull_request | success | 47884933587
+| `f218fc3` (#122 merge) | push main | success | 47885933559
+| #123 head `edfc630` | pull_request | success | 48018845758
+| `7efefdd` (#123 merge) | push main | cancelled | 48019030256
+| `977a36c` (#115 merge) | push main | failure | 48019086415
+| `b9a5cf7` (#125) | push main | failure | 49401394022
+| `9a24185` (#126, current main) | push main | failure | 49446380318
+|===
+
+The cancelled run on `7efefdd` is not a pass; the workflow has
+`cancel-in-progress`, and #115 merged 23 seconds later. The #123 pull-request
+run at `edfc630` is the passing receipt for that fix (it covers the
+`tooling-dotfiles` fixture).
+
+== Open finding: main does not compile since #115
+
+* The three failing `deed-lint-fixtures` runs on main fail at the
+  `cargo test` step with `error[E0603]: function validate is private`
+  (`plasma-engine/src/eval.rs:41` calls `crate::schema::validate`; defined
+  `fn validate` at `plasma-engine/src/schema.rs:123`).
+* I reproduced it locally: `cargo build --locked` at `9a24185` fails to
+  compile `plasma-engine`.
+* Provenance from the tree: `schema::validate` is private at both `7efefdd`
+  and `977a36c`; the call in `eval.rs` is absent at `7efefdd` and present at
+  `977a36c` (#115 merge). So #115 and the #121-#123 line were merged
+  independently and conflict semantically. `rust-ci` also shows failure on
+  `main` at every commit from `0ee06dd` to `9a24185`; I did not read its logs.
+* Not fixed here (docs-only change). Until it is fixed, no test result
+  (including the fixture equivalence test) can be obtained at `main`.
+
+== Neighbouring change, not part of this work
+
+#115 "strict policy admission and opt-in forensic evidence v0.1", merge SHA
+`977a36c76cb52c85c3190d578f0a2b4c0d2a9250`, merged 2026-12-08 08:23 UTC.
+Mentioned only because it landed 22 seconds after #123 and is the commit at
+which the build break above first appears.
+
+== Not changed
+
+README, ROADMAP and PROOF-NEEDS are not edited: nothing above is evidence for a
+status change. (#121-#123 already edited `PROOF-NEEDS.adoc`; all rows were
+stated OPEN, with no contract written.) There is no `PROOF-STATUS` file in the
+repository.
