@@ -120,7 +120,7 @@ pub fn builtin_docs_only() -> Policy {
 }
 
 /// Validate a parsed policy against v0 evaluability rules.
-fn validate(policy: &Policy) -> Result<(), SchemaError> {
+pub(crate) fn validate(policy: &Policy) -> Result<(), SchemaError> {
     if policy.schema_version < MIN_SCHEMA_VERSION || policy.schema_version > SCHEMA_VERSION {
         return Err(SchemaError::UnsupportedSchemaVersion {
             found: policy.schema_version,

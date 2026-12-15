@@ -29,6 +29,8 @@ fn facts(paths: &[&str]) -> FactSet {
         metadata: BTreeMap::new(),
         git: Default::default(),
         file_contents: BTreeMap::new(),
+        deed: None,
+        coverage: None,
     }
 }
 
@@ -52,6 +54,7 @@ fn policy_for(
             action,
             rationale: None,
             source: None,
+            requires_walk: None,
         }],
         overlays: Vec::new(),
     }
