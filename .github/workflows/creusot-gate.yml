@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   creusot:
-    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/creusot-gate.yml@bf7dd95cf49733019343ff485c2f45c6b261839c # proven-cicd-and-workflows main
+    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/creusot-gate.yml@1fd5e6371a50f0fc3687206a5adca0cdf7b39aa6 # proven-cicd-and-workflows main
     # Inputs (optional):
     #   creusot_version: "0.14.0"          # paired with rust_nightly: "nightly-2026-08-03"
     #   enforce_hollow: true               # a creusot-std dependency must annotate something
