@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   rust-ci:
-    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/rust-ci.yml@1fd5e6371a50f0fc3687206a5adca0cdf7b39aa6 # proven-cicd-and-workflows main
+    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/rust-ci.yml@ccc291461f2a0eecc96112c186a6bcab8720341e # proven-cicd-and-workflows main
     # Inputs (all optional; defaults are the strict ones):
     #   working_directory: crates/cli   # sub-crate / monorepo
     #   toolchain: "1.85.0"             # default "auto": rust-toolchain.toml, else stable
