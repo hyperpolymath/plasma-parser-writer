@@ -6,6 +6,8 @@ on:
     branches: [main, master, develop]
   pull_request:
     branches: [main, master]
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: '0 0 * * 0'
   workflow_dispatch:
