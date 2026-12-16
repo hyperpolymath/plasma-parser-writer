@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
-name: Track latest cicd-suite gates
+name: Track latest proven-cicd-and-workflows gates
 
-# Weekly: is any cicd-suite reusable this repository calls behind
-# cicd-suite's main? If so, open a PR that moves every such pin — the estate
-# audit, Rust CI, the Creusot, SPARK and miniKanren gates — to cicd-suite
+# Weekly: is any proven-cicd-and-workflows reusable this repository calls behind
+# proven-cicd-and-workflows's main? If so, open a PR that moves every such pin — the estate
+# audit, Rust CI, the Creusot, SPARK and miniKanren gates — to proven-cicd-and-workflows
 # HEAD. The PR's own gate runs are the check: merge it when they are green.
 # Nothing reaches main unreviewed.
 #
@@ -12,8 +12,8 @@ name: Track latest cicd-suite gates
 #
 # The only `uses:` here is step-security/harden-runner (hypatia RE001: a job
 # that holds a token monitors its egress), pinned at a full SHA. Everything
-# else is plain `run:`, so a stale cicd-suite pin can never stop the workflow
-# that moves cicd-suite pins. A repository that carries
+# else is plain `run:`, so a stale proven-cicd-and-workflows pin can never stop the workflow
+# that moves proven-cicd-and-workflows pins. A repository that carries
 # .github/workflows/actions.lock must hold a record for this workflow
 # (`gh actions-lock`), or its first run dies at Set up job with "invalid
 # lockfile pin".
@@ -51,13 +51,13 @@ jobs:
       - name: Harden the runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          # The job clones, reads cicd-suite HEAD and pushes one branch: it
+          # The job clones, reads proven-cicd-and-workflows HEAD and pushes one branch: it
           # talks to GitHub only, so block (RE002) rather than audit.
           egress-policy: block
           allowed-endpoints: >
             api.github.com:443
             github.com:443
-      - name: Move every cicd-suite pin to HEAD and open a PR
+      - name: Move every proven-cicd-and-workflows pin to HEAD and open a PR
         env:
           GH_TOKEN: ${{ github.token }}
           WRITE_TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
@@ -68,18 +68,18 @@ jobs:
           gh repo clone "$GITHUB_REPOSITORY" repo -- --quiet --depth 1 --branch "$base"
           cd repo
 
-          # Every caller of a cicd-suite reusable, with the SHA it pins.
-          mapfile -t callers < <(grep -lE 'uses:[[:space:]]*hyperpolymath/cicd-suite/\.github/workflows/[A-Za-z0-9_.-]+\.yml@[0-9a-f]{40}' .github/workflows/*.yml 2>/dev/null || true)
+          # Every caller of a proven-cicd-and-workflows reusable, with the SHA it pins.
+          mapfile -t callers < <(grep -lE 'uses:[[:space:]]*hyperpolymath/proven-cicd-and-workflows/\.github/workflows/[A-Za-z0-9_.-]+\.yml@[0-9a-f]{40}' .github/workflows/*.yml 2>/dev/null || true)
           if [ "${#callers[@]}" -eq 0 ]; then
-            echo "::error::no workflow here calls a cicd-suite reusable at a full SHA."
+            echo "::error::no workflow here calls a proven-cicd-and-workflows reusable at a full SHA."
             exit 1
           fi
-          head=$(git ls-remote https://github.com/hyperpolymath/cicd-suite.git HEAD | cut -f1)
+          head=$(git ls-remote https://github.com/hyperpolymath/proven-cicd-and-workflows.git HEAD | cut -f1)
           # A lookup that succeeds but returns no HEAD leaves $head empty, and
           # the sed below would then strip every pin. Refuse anything that is
           # not a full SHA.
           if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::could not resolve cicd-suite HEAD (got '${head}'); no pin was touched."
+            echo "::error::could not resolve proven-cicd-and-workflows HEAD (got '${head}'); no pin was touched."
             exit 1
           fi
           changed=0
@@ -87,21 +87,21 @@ jobs:
             while IFS= read -r pinned; do
               [ -n "$pinned" ] || continue
               if [ "$pinned" = "$head" ]; then
-                echo "$caller: already at cicd-suite HEAD ${head:0:7}"
+                echo "$caller: already at proven-cicd-and-workflows HEAD ${head:0:7}"
                 continue
               fi
               echo "$caller: ${pinned:0:7} -> ${head:0:7}"
               sed -i "s/$pinned/$head/g" "$caller"
               changed=1
-            done < <(grep -oE 'cicd-suite/\.github/workflows/[A-Za-z0-9_.-]+\.yml@[0-9a-f]{40}' "$caller" | sed 's/.*@//' | sort -u)
+            done < <(grep -oE 'proven-cicd-and-workflows/\.github/workflows/[A-Za-z0-9_.-]+\.yml@[0-9a-f]{40}' "$caller" | sed 's/.*@//' | sort -u)
           done
           if [ "$changed" -eq 0 ]; then
-            echo "Every cicd-suite pin is at HEAD."
+            echo "Every proven-cicd-and-workflows pin is at HEAD."
             exit 0
           fi
 
           if [ -z "$WRITE_TOKEN" ]; then
-            echo "::error::Stale cicd-suite pins detected. AUTOMATION_TOKEN is required to propose their update."
+            echo "::error::Stale proven-cicd-and-workflows pins detected. AUTOMATION_TOKEN is required to propose their update."
             exit 1
           fi
           export GH_TOKEN="$WRITE_TOKEN"
@@ -124,16 +124,16 @@ jobs:
 
           git switch --quiet -c "$BRANCH"
           git -c user.name='github-actions[bot]' -c user.email="$BOT_EMAIL" \
-              commit --quiet -am "ci(cicd-suite): track cicd-suite ${head:0:7}"
+              commit --quiet -am "ci(proven-cicd-and-workflows): track proven-cicd-and-workflows ${head:0:7}"
           # An empty lease value means "the ref must not exist yet".
           if ! git push --quiet --force-with-lease="refs/heads/$BRANCH:$remote_sha" origin "$BRANCH"; then
             echo "::error::Push refused: either $BRANCH moved since it was inspected (someone pushed to it; re-run) or the token cannot write under .github/workflows/ (AUTOMATION_TOKEN, described above)."
             exit 1
           fi
-          body="Moves every cicd-suite reusable this repository calls to cicd-suite \`${head:0:7}\`: https://github.com/hyperpolymath/cicd-suite/commit/$head. This PR's own gate runs are the check. Opened by \`track-estate-audit.yml\`."
+          body="Moves every proven-cicd-and-workflows reusable this repository calls to proven-cicd-and-workflows \`${head:0:7}\`: https://github.com/hyperpolymath/proven-cicd-and-workflows/commit/$head. This PR's own gate runs are the check. Opened by \`track-estate-audit.yml\`."
           if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
-            gh pr edit "$BRANCH" --title "ci(cicd-suite): track cicd-suite ${head:0:7}" --body "$body"
+            gh pr edit "$BRANCH" --title "ci(proven-cicd-and-workflows): track proven-cicd-and-workflows ${head:0:7}" --body "$body"
           else
             gh pr create --base "$base" --head "$BRANCH" \
-              --title "ci(cicd-suite): track cicd-suite ${head:0:7}" --body "$body"
+              --title "ci(proven-cicd-and-workflows): track proven-cicd-and-workflows ${head:0:7}" --body "$body"
           fi
