@@ -24,6 +24,8 @@ name: Rust CI
 on:
   push:
     branches: [main, master]
+  # Manual start: a run that ends in startup_failure cannot be re-run, so this gives a way to start Rust CI by hand.
+  workflow_dispatch: {}
   pull_request:
 
 concurrency:
