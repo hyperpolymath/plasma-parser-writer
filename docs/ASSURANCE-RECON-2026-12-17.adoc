@@ -114,3 +114,74 @@ experimental branch once a safe signed replacement exists.
 
 No tag, release, main merge, branch-protection change, standards migration or
 proof-completeness claim was made in this reconnaissance.
+
+== 7. Follow-up receipt — signed coverage candidate and adversarial CLI tests
+
+* The user restored GitHub CLI authentication and unlocked the configured SSH
+  signing identity. Commit `f930fbcdcdb7e1b9976ae94e9ad3935e22cea357`
+  is **GitHub-verified** and opened as draft PR
+  https://github.com/hyperpolymath/plasma-parser-writer/pull/132[#132].
+* The unsigned experimental branch `assurance/plasma-coverage-gate-20261217`
+  was deleted after the verified branch replaced it; subsequent GitHub API
+  lookup returned 404. No main merge occurred.
+* PR #132 ran the pinned llvm-cov gate on GitHub (run `50150182339`):
+  78.77277085330776% measured; tests executed successfully; the 80% gate
+  **correctly failed** in `Enforce the ratchet floor`. This was a real
+  coverage deficiency, not an Actions startup failure or a skipped tool.
+* A locally reproduced baseline on Debian using `rustc 1.85.1`,
+  Rust LLVM 19.1.7, `llvm-cov-19`, `llvm-profdata-19` and cargo-llvm-cov
+  0.9.2 measured 4605/5839 = **78.86624421990068%**. The binary was the
+  official pinned release asset, whose downloaded SHA-256 matched the
+  GitHub API digest
+  `8d863ab2df1fb53d4f41052b3fa4627ac003d00c46a6388ce037d17472c504ef`.
+  The modest local-versus-runner baseline difference must not be hidden.
+* This revealed previously unexercised CLI boundaries:
+  `src/migrate.rs` 0/141 lines; `src/audit.rs` 0/96;
+  `src/init.rs` 0/67; `src/badge.rs` 0/31, and the human
+  report path 0/43. Add real executable CLI tests, not invented coverage.
+* The nine new integration tests in `tests/cli_assurance.rs` exercise
+  migration, backup and no-op/refusal; audit read-only and explicit --fix;
+  init idempotence and non-mutation of unrelated manifests; licence badge
+  output in four formats; human check output.
+* These tests exposed TWO real implementation defects:
+  (1) `plasma-parser::family::BaseLicense::MPL2` incorrectly rendered as
+  `PMPL-1.0-or-later` when displaying an `MPL-2.0` base licence.
+  This could create a misleading or wrong SPDX header.
+  (2) `plasma migrate` filtered the repository root itself if its name
+  started with a dot, silently skipping all child-source SPDX updates.
+  Both were repaired at the implementation level with deterministic tests.
+* After these tests and repairs, local llvm-cov measured
+  4933/5851 = **84.3103742949923%**, exceeding the unchanged 80% floor.
+  This is **local** evidence; the exact GitHub PR follow-up SHA must itself
+  pass runner CI/coverage before the review gate is satisfied.
+* `cargo test --test cli_assurance --locked`: 9 passed, 0 failed.
+  `cargo fmt --all -- --check`: passed, using the installed rustup stable
+  toolchain. Strict workspace Clippy: passed. Full workspace tests,
+  remote coverage and review are sign-off gates for the follow-up commit.
+* No Creusot or Verus proof was added or discharged. The five previously
+  ignored tests remain explicitly outside the measured test runs.
+
+The next step is to publish these bugfixes and targeted regressions as
+a **separate signed commit**, then require the exact PR head to pass all
+CI and verification gates before considering any merge or release.
+
+== 8. Final local pre-publication checks on follow-up commit
+
+* Signed code/test commit: `c7e5879` (local branch
+  `local/plasma-assurance-20261217`).
+* `cargo test --workspace --locked`: exit 0; **197 passed, 0 failed,
+  5 ignored**, including the nine new CLI tests and SPDX identity regression.
+* `cargo fmt --all -- --check`: exit 0, using installed rustup stable.
+* `cargo clippy --workspace --all-targets --locked -- -D warnings`:
+  exit 0, using installed rustup stable.
+* Line coverage: local cargo-llvm-cov 0.9.2 using LLVM 19:
+  **4933 covered of 5851 instrumented lines = 84.31%**. Remote
+  runner measurement on the follow-up commit is still required.
+* The command used for migration assertions operated only on throwaway
+  temporary directories; no real repository licence was modified.
+* OPEN: `audit --fix` prints a score reflecting the *pre-fix* findings;
+  clarify and test reporting semantics before claiming post-remediation
+  audit certification.
+* OPEN: `plasma migrate` does not offer transactionally atomic repository
+  updates. Before broad autofix deployment, specify rollback, interruption
+  and partial-write behaviour as a separate security/reliability project.
