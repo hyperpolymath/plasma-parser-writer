@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= Plasma — Assurance and Release-Gate Reconnaissance (2026-12-17)
+:toc:
+
+[IMPORTANT]
+====
+This is an execution receipt and prioritised handover, NOT an assurance
+certificate or permission to merge/release. Verify facts against the exact
+source SHA before reuse. Do not weaken required checks or sign via a
+different principal without verifying GitHub registration.
+====
+
+== 1. Exact revision and what changed since November
+
+* Current main: `2003f4c68ee9999d0af19b3aee86dfacb0656171` (2026-12-16).
+* PR #115 merged 2026-12-08; PRs #116 and #117 merged 2026-12-06.
+  The build break introduced by #115 was subsequently repaired by #128
+  (`6109f2b`, 2026-12-15). This source is beyond the 2026-11-23 ultraplan baseline.
+* There are no open pull requests at the time of this recon.
+* Historical January v1.0.0 and v1.1 releases remain PMPL-toolkit releases;
+  the current CLI/workspace Cargo version is `0.6.0`.
+* The earlier 2026-11-23 `ULTRAPLAN.adoc` is present only as a staged
+  document in the separate local worktree; it is not on current `main`
+  and its open-PR and CI claims must be updated before publication.
+
+== 2. Execution evidence
+
+On the current main revision in a separate WSL Debian worktree:
+
+* `cargo test --workspace --locked`: PASS, 187 passing tests, 0 failures,
+  5 ignored. Rust/Cargo from the local distro: 1.85.1.
+* Four ignored tests in `tests/forensic_regression_contracts.rs` deliberately
+  retain the legacy policy-mode semantics and await a forensic interface.
+* One ignored `tests/docs_only.rs` fixture-equivalence test needs Bun
+  and `PLASMA_DEED_LINT` to execute its canonical external validator.
+* Current main push workflows (2026-12-16) completed SUCCESS for Rust CI,
+  Creusot verdict, governance, secret scanner, Hypatia, dogfood, CodeQL
+  and deed-lint fixture gate. The prior five no-job startup failures are
+  no longer an observed active blocker at this revision.
+* IMPORTANT: `creusot / Creusot proofs (cargo creusot prove)` was SKIPPED;
+  the green verdict means no false verification claim, not that any Rust
+  proof obligation was discharged. No Verus gate is established here.
+* IMPORTANT: `rust-ci / llvm-cov line coverage` was SKIPPED. The branch
+  rules require an 80% floor, but the current reusable caller has left
+  `enable_coverage` at its default false. Do not claim 80% measured.
+* Local rustfmt, Clippy and cargo-llvm-cov binaries are not installed on
+  this WSL environment; these checks HAVE run in the actual pinned
+  GitHub Rust CI on main, but have not been reproduced locally this pass.
+
+== 3. Immediate task and acceptance gate
+
+A candidate edit to `.github/workflows/rust-ci.yml` sets:
+
+[source,yaml]
+----
+    with:
+      enable_coverage: true
+      coverage_floor: "80"
+----
+
+The pinned workflow in `hyperpolymath/proven-cicd-and-workflows`
+(commit `ccc291461f2a0eecc96112c186a6bcab8720341e`) defines these
+inputs and a line-coverage job using pinned cargo-llvm-cov. With coverage
+enabled, its verdict must fail if measurement is skipped or below floor.
+The candidate is deliberately NOT merged or declared green until
+the signed branch, actual remote coverage result, and review are available.
+The floor must not be reduced merely to obtain green status.
+
+== 4. Blocking sign-off tasks and effort
+
+[cols="1,3,1",options="header"]
+|===
+|ID |Task and acceptance criterion |Model effort
+
+|C-01 |P0: Signed candidate coverage PR. Run llvm-cov on the exact source; pass the 80% floor OR create evidence-backed, focused test additions. Do not bypass signature requirements. |GPT-6 High
+|C-02 |P0: Confirm all canonical DEED v2, K9 Nickel contract and coordination.k9 v1.2 validators run, with intentionally invalid fixtures. Local dogfood regex screening alone is insufficient. |GPT-6 High
+|C-03 |P1: Make PROOF-NEEDS the executable obligation register. Creusot/Pearlite plus Verus both expected by current standards PROOF-POLICY. Record exact solver/tool versions, trust boundary and planted false-proof rejection. |GPT-6 Astra Extra High
+|C-04 |P1: Keep forensic observation separate from legacy policy-mode semantics; design a versioned CLI and typed Unknown behaviour. Explicitly account for Unix/non-Unix support and Git metadata trust. |GPT-6 Astra Extra High
+|C-05 |P1: Reconcile the earlier ULTRAPLAN with the new main/merged state and decide release lineage, without moving historical signed v1.x tags. |GPT-6 Medium/High
+|C-06 |P2: Publish verified Core prerelease only after C-01 through the applicable release gates, reproducible artifacts and signing. Extended and Augmented retain separate maturity gates. |GPT-6 High
+|===
+
+== 5. Signing and remote-operation boundary
+
+* The Linux SSH agent at `/home/hyperpolymath/.ssh/agent.sock` is reachable
+  but holds no signing identities. Both configured `git-signing` and
+  alternate `git-signing2` private keys require user unlock; local
+  noninteractive `ssh-add` could not load them. No passphrase requested
+  or secret copied.
+* An exploratory GitHub contents-API commit created a **separate**
+  `assurance/plasma-coverage-gate-20261217` branch at
+  `40643c09a53c5e9363418784e9dc1a528110a0c1`.
+  GitHub reports `verification: unsigned`, so that branch must NOT be
+  merged, used as a release base, or represented as satisfying the
+  signed-commit policy. No PR was opened for it. It is quarantined pending
+  cleanup through an authenticated, policy-respecting route.
+* This local worktree is separate:
+  `/home/hyperpolymath/developer/worktrees/plasma-assurance-20261217`.
+  Do not sign or publish until the approved agent is unlocked and the
+  local branch is verified against origin/main.
+* The local GitHub CLI authentication is expired/invalid, but the connected
+  GitHub plugin can still read and create API objects. Its contents API
+  does NOT create signed commits in this environment.
+
+== 6. Next controlled experiment
+
+After authorised signing is available: produce a new signed branch
+*from current main*; cherry-pick/apply only the tested coverage caller diff,
+push without force, open draft PR, verify GitHub reports the commit signature
+as valid, inspect the measured llvm-cov percentage and CI verdict. If below
+80%, add targeted tests and investigate genuine uncovered behaviour instead
+of lowering the floor. Explicitly archive/delete the quarantined unsigned
+experimental branch once a safe signed replacement exists.
+
+No tag, release, main merge, branch-protection change, standards migration or
+proof-completeness claim was made in this reconnaissance.

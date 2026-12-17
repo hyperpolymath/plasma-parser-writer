@@ -41,8 +41,13 @@ permissions:
 jobs:
   rust-ci:
     uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/rust-ci.yml@ccc291461f2a0eecc96112c186a6bcab8720341e # proven-cicd-and-workflows main
-    # Inputs (all optional; defaults are the strict ones):
+    # Turn on actual measurement: the shared gate defaults to skipped coverage.
+    # Match the repository's 80% coverage floor; this remains a candidate
+    # until the measured result is green on a reviewed, signed PR.
+    with:
+      enable_coverage: true
+      coverage_floor: "80"
+    # Other inputs (optional):
     #   working_directory: crates/cli   # sub-crate / monorepo
     #   toolchain: "1.85.0"             # default "auto": rust-toolchain.toml, else stable
-    #   enable_coverage: true           # with coverage_floor: "70"
     #   zig_version: "0.15.2"           # crates with a Zig-native build
