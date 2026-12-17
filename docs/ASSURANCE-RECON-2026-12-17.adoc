@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= Plasma — Assurance and Release-Gate Reconnaissance (2026-12-17)
+:toc:
+
+[IMPORTANT]
+====
+This is an execution receipt and prioritised handover, NOT an assurance
+certificate or permission to merge/release. Verify facts against the exact
+source SHA before reuse. Do not weaken required checks or sign via a
+different principal without verifying GitHub registration.
+====
+
+== 1. Exact revision and what changed since November
+
+* Current main: `2003f4c68ee9999d0af19b3aee86dfacb0656171` (2026-12-16).
+* PR #115 merged 2026-12-08; PRs #116 and #117 merged 2026-12-06.
+  The build break introduced by #115 was subsequently repaired by #128
+  (`6109f2b`, 2026-12-15). This source is beyond the 2026-11-23 ultraplan baseline.
+* There are no open pull requests at the time of this recon.
+* Historical January v1.0.0 and v1.1 releases remain PMPL-toolkit releases;
+  the current CLI/workspace Cargo version is `0.6.0`.
+* The earlier 2026-11-23 `ULTRAPLAN.adoc` is present only as a staged
+  document in the separate local worktree; it is not on current `main`
+  and its open-PR and CI claims must be updated before publication.
+
+== 2. Execution evidence
+
+On the current main revision in a separate WSL Debian worktree:
+
+* `cargo test --workspace --locked`: PASS, 187 passing tests, 0 failures,
+  5 ignored. Rust/Cargo from the local distro: 1.85.1.
+* Four ignored tests in `tests/forensic_regression_contracts.rs` deliberately
+  retain the legacy policy-mode semantics and await a forensic interface.
+* One ignored `tests/docs_only.rs` fixture-equivalence test needs Bun
+  and `PLASMA_DEED_LINT` to execute its canonical external validator.
+* Current main push workflows (2026-12-16) completed SUCCESS for Rust CI,
+  Creusot verdict, governance, secret scanner, Hypatia, dogfood, CodeQL
+  and deed-lint fixture gate. The prior five no-job startup failures are
+  no longer an observed active blocker at this revision.
+* IMPORTANT: `creusot / Creusot proofs (cargo creusot prove)` was SKIPPED;
+  the green verdict means no false verification claim, not that any Rust
+  proof obligation was discharged. No Verus gate is established here.
+* IMPORTANT: `rust-ci / llvm-cov line coverage` was SKIPPED. The branch
+  rules require an 80% floor, but the current reusable caller has left
+  `enable_coverage` at its default false. Do not claim 80% measured.
+* Local rustfmt, Clippy and cargo-llvm-cov binaries are not installed on
+  this WSL environment; these checks HAVE run in the actual pinned
+  GitHub Rust CI on main, but have not been reproduced locally this pass.
+
+== 3. Immediate task and acceptance gate
+
+A candidate edit to `.github/workflows/rust-ci.yml` sets:
+
+[source,yaml]
+----
+    with:
+      enable_coverage: true
+      coverage_floor: "80"
+----
+
+The pinned workflow in `hyperpolymath/proven-cicd-and-workflows`
+(commit `ccc291461f2a0eecc96112c186a6bcab8720341e`) defines these
+inputs and a line-coverage job using pinned cargo-llvm-cov. With coverage
+enabled, its verdict must fail if measurement is skipped or below floor.
+The candidate is deliberately NOT merged or declared green until
+the signed branch, actual remote coverage result, and review are available.
+The floor must not be reduced merely to obtain green status.
+
+== 4. Blocking sign-off tasks and effort
+
+[cols="1,3,1",options="header"]
+|===
+|ID |Task and acceptance criterion |Model effort
+
+|C-01 |P0: Signed candidate coverage PR. Run llvm-cov on the exact source; pass the 80% floor OR create evidence-backed, focused test additions. Do not bypass signature requirements. |GPT-6 High
+|C-02 |P0: Confirm all canonical DEED v2, K9 Nickel contract and coordination.k9 v1.2 validators run, with intentionally invalid fixtures. Local dogfood regex screening alone is insufficient. |GPT-6 High
+|C-03 |P1: Make PROOF-NEEDS the executable obligation register. Creusot/Pearlite plus Verus both expected by current standards PROOF-POLICY. Record exact solver/tool versions, trust boundary and planted false-proof rejection. |GPT-6 Astra Extra High
+|C-04 |P1: Keep forensic observation separate from legacy policy-mode semantics; design a versioned CLI and typed Unknown behaviour. Explicitly account for Unix/non-Unix support and Git metadata trust. |GPT-6 Astra Extra High
+|C-05 |P1: Reconcile the earlier ULTRAPLAN with the new main/merged state and decide release lineage, without moving historical signed v1.x tags. |GPT-6 Medium/High
+|C-06 |P2: Publish verified Core prerelease only after C-01 through the applicable release gates, reproducible artifacts and signing. Extended and Augmented retain separate maturity gates. |GPT-6 High
+|===
+
+== 5. Signing and remote-operation boundary
+
+* The Linux SSH agent at `/home/hyperpolymath/.ssh/agent.sock` is reachable
+  but holds no signing identities. Both configured `git-signing` and
+  alternate `git-signing2` private keys require user unlock; local
+  noninteractive `ssh-add` could not load them. No passphrase requested
+  or secret copied.
+* An exploratory GitHub contents-API commit created a **separate**
+  `assurance/plasma-coverage-gate-20261217` branch at
+  `40643c09a53c5e9363418784e9dc1a528110a0c1`.
+  GitHub reports `verification: unsigned`, so that branch must NOT be
+  merged, used as a release base, or represented as satisfying the
+  signed-commit policy. No PR was opened for it. It is quarantined pending
+  cleanup through an authenticated, policy-respecting route.
+* This local worktree is separate:
+  `/home/hyperpolymath/developer/worktrees/plasma-assurance-20261217`.
+  Do not sign or publish until the approved agent is unlocked and the
+  local branch is verified against origin/main.
+* The local GitHub CLI authentication is expired/invalid, but the connected
+  GitHub plugin can still read and create API objects. Its contents API
+  does NOT create signed commits in this environment.
+
+== 6. Next controlled experiment
+
+After authorised signing is available: produce a new signed branch
+*from current main*; cherry-pick/apply only the tested coverage caller diff,
+push without force, open draft PR, verify GitHub reports the commit signature
+as valid, inspect the measured llvm-cov percentage and CI verdict. If below
+80%, add targeted tests and investigate genuine uncovered behaviour instead
+of lowering the floor. Explicitly archive/delete the quarantined unsigned
+experimental branch once a safe signed replacement exists.
+
+No tag, release, main merge, branch-protection change, standards migration or
+proof-completeness claim was made in this reconnaissance.
+
+== 7. Follow-up receipt — signed coverage candidate and adversarial CLI tests
+
+* The user restored GitHub CLI authentication and unlocked the configured SSH
+  signing identity. Commit `f930fbcdcdb7e1b9976ae94e9ad3935e22cea357`
+  is **GitHub-verified** and opened as draft PR
+  https://github.com/hyperpolymath/plasma-parser-writer/pull/132[#132].
+* The unsigned experimental branch `assurance/plasma-coverage-gate-20261217`
+  was deleted after the verified branch replaced it; subsequent GitHub API
+  lookup returned 404. No main merge occurred.
+* PR #132 ran the pinned llvm-cov gate on GitHub (run `50150182339`):
+  78.77277085330776% measured; tests executed successfully; the 80% gate
+  **correctly failed** in `Enforce the ratchet floor`. This was a real
+  coverage deficiency, not an Actions startup failure or a skipped tool.
+* A locally reproduced baseline on Debian using `rustc 1.85.1`,
+  Rust LLVM 19.1.7, `llvm-cov-19`, `llvm-profdata-19` and cargo-llvm-cov
+  0.9.2 measured 4605/5839 = **78.86624421990068%**. The binary was the
+  official pinned release asset, whose downloaded SHA-256 matched the
+  GitHub API digest
+  `8d863ab2df1fb53d4f41052b3fa4627ac003d00c46a6388ce037d17472c504ef`.
+  The modest local-versus-runner baseline difference must not be hidden.
+* This revealed previously unexercised CLI boundaries:
+  `src/migrate.rs` 0/141 lines; `src/audit.rs` 0/96;
+  `src/init.rs` 0/67; `src/badge.rs` 0/31, and the human
+  report path 0/43. Add real executable CLI tests, not invented coverage.
+* The nine new integration tests in `tests/cli_assurance.rs` exercise
+  migration, backup and no-op/refusal; audit read-only and explicit --fix;
+  init idempotence and non-mutation of unrelated manifests; licence badge
+  output in four formats; human check output.
+* These tests exposed TWO real implementation defects:
+  (1) `plasma-parser::family::BaseLicense::MPL2` incorrectly rendered as
+  `PMPL-1.0-or-later` when displaying an `MPL-2.0` base licence.
+  This could create a misleading or wrong SPDX header.
+  (2) `plasma migrate` filtered the repository root itself if its name
+  started with a dot, silently skipping all child-source SPDX updates.
+  Both were repaired at the implementation level with deterministic tests.
+* After these tests and repairs, local llvm-cov measured
+  4933/5851 = **84.3103742949923%**, exceeding the unchanged 80% floor.
+  This is **local** evidence; the exact GitHub PR follow-up SHA must itself
+  pass runner CI/coverage before the review gate is satisfied.
+* `cargo test --test cli_assurance --locked`: 9 passed, 0 failed.
+  `cargo fmt --all -- --check`: passed, using the installed rustup stable
+  toolchain. Strict workspace Clippy: passed. Full workspace tests,
+  remote coverage and review are sign-off gates for the follow-up commit.
+* No Creusot or Verus proof was added or discharged. The five previously
+  ignored tests remain explicitly outside the measured test runs.
+
+The next step is to publish these bugfixes and targeted regressions as
+a **separate signed commit**, then require the exact PR head to pass all
+CI and verification gates before considering any merge or release.
+
+== 8. Final local pre-publication checks on follow-up commit
+
+* Signed code/test commit: `c7e5879` (local branch
+  `local/plasma-assurance-20261217`).
+* `cargo test --workspace --locked`: exit 0; **197 passed, 0 failed,
+  5 ignored**, including the nine new CLI tests and SPDX identity regression.
+* `cargo fmt --all -- --check`: exit 0, using installed rustup stable.
+* `cargo clippy --workspace --all-targets --locked -- -D warnings`:
+  exit 0, using installed rustup stable.
+* Line coverage: local cargo-llvm-cov 0.9.2 using LLVM 19:
+  **4933 covered of 5851 instrumented lines = 84.31%**. Remote
+  runner measurement on the follow-up commit is still required.
+* The command used for migration assertions operated only on throwaway
+  temporary directories; no real repository licence was modified.
+* OPEN: `audit --fix` prints a score reflecting the *pre-fix* findings;
+  clarify and test reporting semantics before claiming post-remediation
+  audit certification.
+* OPEN: `plasma migrate` does not offer transactionally atomic repository
+  updates. Before broad autofix deployment, specify rollback, interruption
+  and partial-write behaviour as a separate security/reliability project.

@@ -79,6 +79,11 @@ pub fn run(path: &str, from: Option<&str>, to: &str) -> Result<()> {
     for entry in walkdir::WalkDir::new(root)
         .into_iter()
         .filter_entry(|e| {
+            // The repository root is always a traversal anchor, regardless
+            // of its name. Temporary or real projects may begin with a dot.
+            if e.depth() == 0 {
+                return true;
+            }
             let name = e.file_name().to_str().unwrap_or("");
             !name.starts_with('.') && name != "target" && name != "node_modules"
         })

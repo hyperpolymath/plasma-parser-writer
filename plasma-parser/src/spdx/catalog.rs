@@ -220,6 +220,18 @@ mod tests {
     }
 
     #[test]
+    fn base_mpl_does_not_display_as_palimpsest_mpl() {
+        let base = resolve_identifier("MPL-2.0", false).unwrap();
+        let extended = resolve_identifier("PMPL-1.0-or-later", true).unwrap();
+        assert_eq!(base.to_string(), "MPL-2.0");
+        assert_eq!(extended.to_string(), "PMPL-1.0-or-later");
+        assert_ne!(
+            base, extended,
+            "a base licence is not its Palimpsest extension"
+        );
+    }
+
+    #[test]
     fn test_resolve_pmpl() {
         let license = resolve_identifier("PPMPL-1.0-or-later", true).unwrap();
         if let License::Palimpsest(p) = license {
