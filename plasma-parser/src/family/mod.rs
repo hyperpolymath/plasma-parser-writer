@@ -70,7 +70,7 @@ impl std::fmt::Display for BaseLicense {
             BaseLicense::LGPL21 => write!(f, "LGPL-2.1"),
             BaseLicense::LGPL3 => write!(f, "LGPL-3.0"),
             BaseLicense::AGPL3 => write!(f, "AGPL-3.0"),
-            BaseLicense::MPL2 => write!(f, "PMPL-1.0-or-later"),
+            BaseLicense::MPL2 => write!(f, "MPL-2.0"),
             BaseLicense::BSD2 => write!(f, "BSD-2-Clause"),
             BaseLicense::BSD3 => write!(f, "BSD-3-Clause"),
             BaseLicense::ISC => write!(f, "ISC"),
