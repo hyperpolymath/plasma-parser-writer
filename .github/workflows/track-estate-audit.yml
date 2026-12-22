@@ -49,7 +49,7 @@ jobs:
       BOT_EMAIL: 41898583+github-actions[bot]@users.noreply.github.com
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           # The job clones, reads proven-cicd-and-workflows HEAD and pushes one branch: it
           # talks to GitHub only, so block (RE002) rather than audit.
