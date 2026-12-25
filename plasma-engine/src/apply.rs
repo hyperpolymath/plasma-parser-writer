@@ -9,10 +9,13 @@
 // already present is skipped, not repeated.
 
 use crate::action::{Action, Plan};
-use plasma_parser::audit::header::{extract_spdx_raw_from_content, format_header};
+use plasma_parser::audit::header::{
+    extract_spdx_raw_from_content, has_licence_tag_below_header, insert_header,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 
 /// Options controlling how a plan is applied.
 #[derive(Debug, Clone)]
@@ -76,11 +79,30 @@ pub fn apply(plan: &Plan, root: &Path, opts: &ApplyOptions) -> ApplyOutcome {
     outcome
 }
 
+/// Resolve a plan path under `root`, refusing any that would leave it. Plan
+/// paths come from the policy, so an absolute path, a `..`, or a symlink on
+/// the way must not let a policy write outside the repository it governs.
+fn contained(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let refuse = |why: &str| Err(format!("refusing to write {path}: {why}"));
+    let mut full = root.to_path_buf();
+    for component in Path::new(path).components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(name) => full.push(name),
+            _ => return refuse("the path leaves the repository"),
+        }
+        if full.is_symlink() {
+            return refuse("the path goes through a symbolic link");
+        }
+    }
+    Ok(full)
+}
+
 /// Create `path` with the given contents. Returns Ok(true) when created,
 /// Ok(false) when the file already exists (idempotent skip). Never
 /// overwrites an existing file, so no backup is needed.
 fn create_file(root: &Path, path: &str, contents: &str) -> Result<bool, String> {
-    let full = root.join(path);
+    let full = contained(root, path)?;
     if full.exists() {
         return Ok(false);
     }
@@ -88,7 +110,14 @@ fn create_file(root: &Path, path: &str, contents: &str) -> Result<bool, String> 
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create directories for {path}: {e}"))?;
     }
-    fs::write(&full, contents).map_err(|e| format!("cannot create {path}: {e}"))?;
+    // `create_new` never follows or overwrites: a dangling symlink reads as
+    // missing above, and a plain write would go through it.
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&full)
+        .and_then(|mut file| file.write_all(contents.as_bytes()))
+        .map_err(|e| format!("cannot create {path}: {e}"))?;
     Ok(true)
 }
 
@@ -102,7 +131,7 @@ fn add_spdx_header(
     year: &str,
     opts: &ApplyOptions,
 ) -> Result<bool, String> {
-    let path = root.join(file);
+    let path = contained(root, file)?;
     let content = fs::read_to_string(&path).map_err(|e| format!("cannot read {file}: {e}"))?;
 
     // Idempotent: never double-add a header.
@@ -110,16 +139,23 @@ fn add_spdx_header(
         return Ok(false);
     }
 
+    if has_licence_tag_below_header(&content) {
+        return Err(format!(
+            "{file} states a licence below its header lines; move it by hand"
+        ));
+    }
+
     let ext = Path::new(file)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("");
-    let header = format_header(
+    let updated = insert_header(
         ext,
         &[
             format!("SPDX-License-Identifier: {license}"),
             format!("Copyright (c) {year} {author}"),
         ],
+        &content,
     );
 
     if opts.backup {
@@ -130,8 +166,7 @@ fn add_spdx_header(
         fs::copy(&path, &backup).map_err(|e| format!("cannot back up {file}: {e}"))?;
     }
 
-    fs::write(&path, format!("{header}{content}"))
-        .map_err(|e| format!("cannot write {file}: {e}"))?;
+    fs::write(&path, updated).map_err(|e| format!("cannot write {file}: {e}"))?;
     Ok(true)
 }
 
@@ -154,6 +189,96 @@ mod tests {
             }],
             manual: Vec::new(),
         }
+    }
+
+    fn create_plan(path: &str) -> Plan {
+        Plan {
+            actions: vec![PlannedAction {
+                rule_id: "required".to_string(),
+                subject: "repo".to_string(),
+                action: Action::CreateFile {
+                    path: path.to_string(),
+                    contents: "stub\n".to_string(),
+                },
+            }],
+            manual: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_apply_never_writes_outside_the_root() {
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        fs::write(outer.path().join("victim.rs"), "fn main() {}\n").unwrap();
+        let absolute = outer.path().join("absolute.txt");
+
+        for path in ["../escape.txt", "a/../../escape.txt"] {
+            let outcome = apply(&create_plan(path), &root, &ApplyOptions::default());
+            assert_eq!(outcome.errors.len(), 1, "{path}");
+            assert!(outcome.applied.is_empty(), "{path}");
+        }
+        let outcome = apply(
+            &create_plan(absolute.to_str().unwrap()),
+            &root,
+            &ApplyOptions::default(),
+        );
+        assert_eq!(outcome.errors.len(), 1);
+        let outcome = apply(
+            &header_plan("../victim.rs"),
+            &root,
+            &ApplyOptions::default(),
+        );
+        assert_eq!(outcome.errors.len(), 1);
+
+        assert!(!outer.path().join("escape.txt").exists());
+        assert!(!absolute.exists());
+        assert_eq!(
+            fs::read_to_string(outer.path().join("victim.rs")).unwrap(),
+            "fn main() {}\n"
+        );
+        // Control: an ordinary nested path under the same root is created.
+        let ok = apply(
+            &create_plan("docs/NOTE.txt"),
+            &root,
+            &ApplyOptions::default(),
+        );
+        assert!(ok.is_clean());
+        assert!(root.join("docs/NOTE.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_apply_never_writes_through_a_symlink() {
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink(outer.path(), root.join("out")).unwrap();
+        std::os::unix::fs::symlink(outer.path().join("gone"), root.join("dangling")).unwrap();
+
+        for path in ["out/escape.txt", "dangling"] {
+            let outcome = apply(&create_plan(path), &root, &ApplyOptions::default());
+            assert_eq!(outcome.errors.len(), 1, "{path}");
+        }
+        assert!(!outer.path().join("escape.txt").exists());
+        assert!(!outer.path().join("gone").exists());
+    }
+
+    #[test]
+    fn test_apply_keeps_shebang_first_and_leaves_low_licence_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        let low = format!("{}# SPDX-License-Identifier: MIT\n", "#\n".repeat(20));
+        fs::write(dir.path().join("low.sh"), &low).unwrap();
+
+        let ok = apply(&header_plan("run.sh"), dir.path(), &ApplyOptions::default());
+        assert!(ok.is_clean());
+        let run = fs::read_to_string(dir.path().join("run.sh")).unwrap();
+        assert!(run.starts_with("#!/bin/sh\n# SPDX-License-Identifier: MPL-2.0\n"));
+
+        let refused = apply(&header_plan("low.sh"), dir.path(), &ApplyOptions::default());
+        assert_eq!(refused.errors.len(), 1);
+        assert_eq!(fs::read_to_string(dir.path().join("low.sh")).unwrap(), low);
     }
 
     #[test]

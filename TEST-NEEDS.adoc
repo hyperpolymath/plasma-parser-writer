@@ -44,15 +44,19 @@ subjects
 
 ==== Property-Based Tests
 
-* [ ] Arbitrary policy documents: load → serialize → reload identity
-* [ ] Arbitrary fact sets: evaluation totality (no panics) under fuzzing
-* [ ] SPDX parser: arbitrary expression round-trips
+`plasma-engine/tests/evaluator_properties.rs`, with a seeded generator:
+
+* [x] Generated policies: load → serialize → reload identity (TOML and JSON)
+* [x] Generated fact sets: evaluation is total and byte-deterministic
+* [x] Obligation against prohibition: exactly one is violated
+* [x] SPDX parser: generated expressions print and re-parse
+* [ ] Generated deed facts (the generator leaves `deed` empty)
 
 ==== E2E Tests
 
 * [ ] `+plasma init+`/`+migrate+` against fixture repos (tempdir
 round-trips)
-* [ ] `+plasma audit --fix+` idempotence (fixing twice changes nothing)
+* [x] `+plasma audit --fix+` idempotence (fixing twice changes nothing)
 * [ ] `+plasma check --policy <json>+` (JSON policy path is unit-tested
 only)
 

@@ -252,7 +252,34 @@ fn validate_rule(rule: &Rule, declared: PolicyVersion) -> Result<(), SchemaError
             });
         }
     }
+    // A malformed glob matches nothing. In a prohibition or a file-pattern
+    // subject that is a rule which can never fire, so refuse it here.
+    match &rule.subject {
+        Subject::FilePattern { patterns } => {
+            for pattern in patterns {
+                validate_glob(pattern, &rule.id)?;
+            }
+        }
+        // `file` names one literal path, not a glob.
+        Subject::Repo | Subject::File { .. } | Subject::Metadata { .. } => {}
+        Subject::Release { .. } => {}
+    }
+    if let Resource::File { path } | Resource::Manifest { path } = &rule.resource {
+        validate_glob(path, &rule.id)?;
+    }
     validate_condition(&rule.condition, &rule.id)
+}
+
+/// Refuse a glob that does not compile.
+fn validate_glob(pattern: &str, rule_id: &str) -> Result<(), SchemaError> {
+    match glob::Pattern::new(pattern) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(SchemaError::InvalidGlob {
+            rule_id: rule_id.to_string(),
+            pattern: pattern.to_string(),
+            message: e.to_string(),
+        }),
+    }
 }
 
 fn validate_condition(condition: &Condition, rule_id: &str) -> Result<(), SchemaError> {
@@ -270,16 +297,11 @@ fn validate_condition(condition: &Condition, rule_id: &str) -> Result<(), Schema
         // `not subject-path-matches` into "exclude nothing"; refuse it.
         Condition::SubjectPathMatches { patterns } => {
             for pattern in patterns {
-                if let Err(e) = glob::Pattern::new(pattern) {
-                    return Err(SchemaError::InvalidGlob {
-                        rule_id: rule_id.to_string(),
-                        pattern: pattern.clone(),
-                        message: e.to_string(),
-                    });
-                }
+                validate_glob(pattern, rule_id)?;
             }
             Ok(())
         }
+        Condition::RepoHasFile { path } => validate_glob(path, rule_id),
         Condition::Not { of } => validate_condition(of, rule_id),
         Condition::All { of } | Condition::Any { of } => {
             for c in of {
