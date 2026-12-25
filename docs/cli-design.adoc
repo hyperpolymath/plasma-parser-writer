@@ -113,7 +113,10 @@ reserved constructs.
 
 Zone-aware SPDX header audit powered by plasma-parser. Reads `.plasma.toml`
 when present; otherwise expects `--license` (default MPL-2.0) everywhere.
-`--fix` inserts missing headers using each file's zone-expected license.
+Without `--fix` it writes nothing. `--fix` inserts missing headers using each
+file's zone-expected license; it never changes a licence a file already
+states, and exits 1 while any such file still needs a person. A
+`.plasma.toml` that exists but cannot be read exits 2.
 Exits non-zero on non-compliance so CI fails.
 
 === `plasma init` / `migrate` / `badge`

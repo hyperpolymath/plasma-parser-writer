@@ -8,7 +8,7 @@
 // mechanical Action or recorded as a ManualItem with a reason — nothing is
 // silently dropped. Applying the plan (IO) lives in `apply`.
 
-use crate::ast::{ActionKind, Modality, Policy, Resource, Rule};
+use crate::ast::{ActionKind, Modality, Policy, Resource, Rule, Subject};
 use crate::finding::{Evaluation, FindingStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -148,7 +148,14 @@ pub fn plan(policy: &Policy, evaluation: &Evaluation, ctx: &FixContext) -> Plan 
 fn fix_for(rule: &Rule, subject: &str, ctx: &FixContext) -> Option<Action> {
     match (&rule.modality, &rule.action, &rule.resource) {
         // A file that must carry an SPDX header but does not: add one.
-        (Modality::Obligation, ActionKind::Present, Resource::Header) => {
+        // Only a file subject names a file to edit: a `repo` finding's
+        // subject is the word "repo", which could be a real file's name.
+        (Modality::Obligation, ActionKind::Present, Resource::Header)
+            if matches!(
+                rule.subject,
+                Subject::File { .. } | Subject::FilePattern { .. }
+            ) =>
+        {
             Some(Action::AddSpdxHeader {
                 file: subject.to_string(),
                 license: ctx.license.clone(),

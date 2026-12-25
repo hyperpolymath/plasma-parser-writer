@@ -96,8 +96,10 @@ at **load**, never mid-evaluation (`plasma-engine/src/schema.rs`):
   `ConstructNeedsSchema`. (An engine that predates `requires_walk` would
   ignore the field and walk less than the rule needs; declaring 0.3 makes
   such an engine refuse the document instead.)
-* a `subject-path-matches` glob that does not compile → `InvalidGlob` (a
-  malformed exclusion glob would otherwise exclude nothing, silently)
+* a glob that does not compile, anywhere a glob is allowed (`file-pattern`,
+  `file` and `manifest` resources, `repo-has-file`, `subject-path-matches`)
+  → `InvalidGlob` (it would match nothing, so a prohibition over it could
+  never fire and an exclusion would exclude nothing, silently)
 * duplicate rule ids — collision-free across the *effective* base ids
   (base minus overridden) plus every overlay-added id, so a same-id
   replacement of an overridden rule is legal
@@ -267,6 +269,14 @@ Satisfied rules emit **pass** findings (`status = "pass"`), retained in the
 `Evaluation` and rendered with `--verbose`. This gives claim-verification
 tooling positive evidence, not just the absence of complaints.
 
+=== Conflicting rules
+
+There is no precedence between rules. Each effective rule gives its own
+finding, so an obligation and a prohibition of the same thing, on the same
+subject and condition, always leave exactly one of the two violated: a
+contradictory policy fails on every subject it applies to, at the violated
+rule's severity. A permission never cancels another rule's violation.
+
 == Output contracts
 
 * **JSON** (`plasma check --format json`): the `Evaluation` structure
@@ -333,7 +343,9 @@ filename to create), unparsable headers (need hand correction), prohibitions
 the enum and `Plan` shape are the stable contract.
 
 Determinism/totality carry over: `plan` is pure and total; `apply` never
-panics and reports per-action `applied` / `skipped` / `errors`.
+panics and reports per-action `applied` / `skipped` / `errors`. It refuses
+any path that is absolute, contains `..`, or goes through a symbolic link,
+so a policy cannot write outside the repository it governs.
 
 == Roadmap interaction
 

@@ -244,3 +244,142 @@ fn human_check_report_has_a_readable_compliance_summary() {
     assert!(stdout.contains("repo-hygiene"), "human report: {stdout}");
     assert!(!stdout.is_empty());
 }
+
+/// Every file under `root` with its bytes.
+fn tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(dir: &Path, root: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                let name = path.strip_prefix(root).unwrap().display().to_string();
+                out.insert(name, fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = Default::default();
+    walk(root, root, &mut out);
+    out
+}
+
+/// A tree with one file in every state the audit reports.
+fn audit_fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let at = |name: &str, text: &str| file(&root.path().join(name), text);
+    at("LICENSE", "text\n");
+    at("ok.rs", "// SPDX-License-Identifier: MPL-2.0\n");
+    at("missing.rs", "fn main() {}\n");
+    at("run.sh", "#!/bin/sh\necho hi\n");
+    at("wrong.rs", "// SPDX-License-Identifier: MIT\n");
+    at("broken.rs", "// SPDX-License-Identifier: MIT@\n");
+    at(
+        "low.sh",
+        &format!("{}# SPDX-License-Identifier: MIT\n", "#\n".repeat(20)),
+    );
+    root
+}
+
+#[test]
+fn audit_without_fix_writes_nothing_at_all() {
+    let root = audit_fixture();
+    let before = tree(root.path());
+    let path = root.path().to_str().unwrap();
+    for args in [
+        vec!["audit", path],
+        vec!["audit", path, "--license", "MIT"],
+        vec!["audit", path, "--license", "GPL-3.0-or-later"],
+    ] {
+        assert_eq!(plasma(&args).status.code(), Some(1), "{args:?}");
+        assert_eq!(tree(root.path()), before, "{args:?} changed the tree");
+    }
+}
+
+#[test]
+fn audit_fix_adds_missing_headers_and_never_changes_a_stated_licence() {
+    let root = audit_fixture();
+    let before = tree(root.path());
+    let path = root.path().to_str().unwrap();
+    let first = plasma(&["audit", path, "--fix"]);
+    let after = tree(root.path());
+
+    // Files that state a licence, right or wrong, are byte-identical, and
+    // because some still need a person the audit still fails.
+    assert_eq!(first.status.code(), Some(1));
+    for name in ["LICENSE", "ok.rs", "wrong.rs", "broken.rs", "low.sh"] {
+        assert_eq!(after[name], before[name], "{name}");
+    }
+    assert!(String::from_utf8_lossy(&after["missing.rs"])
+        .starts_with("// SPDX-License-Identifier: MPL-2.0\n"));
+    assert!(String::from_utf8_lossy(&after["run.sh"])
+        .starts_with("#!/bin/sh\n# SPDX-License-Identifier: MPL-2.0\n"));
+
+    // Fixing twice changes nothing more.
+    plasma(&["audit", path, "--fix"]);
+    assert_eq!(tree(root.path()), after);
+}
+
+#[test]
+fn audit_refuses_a_broken_zone_file_instead_of_guessing() {
+    let root = audit_fixture();
+    file(
+        &root.path().join(".plasma.toml"),
+        "[project]\ndefault-license = \"MIT@\"\n",
+    );
+    let before = tree(root.path());
+    let output = plasma(&["audit", root.path().to_str().unwrap(), "--fix"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains(".plasma.toml"));
+    assert_eq!(tree(root.path()), before);
+}
+
+#[test]
+fn audit_fix_writes_a_compound_licence_with_its_parentheses() {
+    let root = tempfile::tempdir().unwrap();
+    file(&root.path().join("lib.rs"), "fn f() {}\n");
+    let expr = "(MIT OR Apache-2.0) AND BSD-3-Clause";
+    let path = root.path().to_str().unwrap();
+    assert!(plasma(&["audit", path, "--license", expr, "--fix"])
+        .status
+        .success());
+    let text = fs::read_to_string(root.path().join("lib.rs")).unwrap();
+    assert!(text.starts_with(&format!("// SPDX-License-Identifier: {expr}\n")));
+}
+
+#[test]
+fn audit_tells_or_later_from_only() {
+    let root = tempfile::tempdir().unwrap();
+    file(
+        &root.path().join("lib.rs"),
+        "// SPDX-License-Identifier: GPL-3.0-or-later\n",
+    );
+    let path = root.path().to_str().unwrap();
+    let run = |licence| plasma(&["audit", path, "--license", licence]).status.code();
+    assert_eq!(run("GPL-3.0-or-later"), Some(0));
+    assert_eq!(run("GPL-3.0-only"), Some(1));
+}
+
+/// The same policy and repository give identical bytes, whatever order the
+/// files were created in.
+#[test]
+fn check_output_is_byte_identical_across_runs_and_creation_orders() {
+    let outer = tempfile::tempdir().unwrap();
+    let names = ["README.adoc", "a.rs", "b/c.toml", "z.sh", "LICENSE"];
+    let run = |order: &[&str]| {
+        let root = outer.path().join("repo");
+        for name in order {
+            file(&root.join(name), "x\n");
+        }
+        let args = ["check", root.to_str().unwrap(), "--format"];
+        let out: Vec<Vec<u8>> = ["json", "sarif", "human", "json"]
+            .iter()
+            .map(|f| plasma(&[&args[..], &[f]].concat()).stdout)
+            .collect();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(out[0], out[3]);
+        assert!(!out[0].is_empty());
+        out
+    };
+    let reversed: Vec<&str> = names.iter().rev().copied().collect();
+    assert_eq!(run(&names), run(&reversed));
+}

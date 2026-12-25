@@ -152,6 +152,15 @@ impl<'a> Lexer<'a> {
                 break;
             }
         }
+        // `0BSD` is one identifier, not the number 0 and then a word.
+        if self.chars.peek().is_some_and(|(_, c)| c.is_alphabetic()) {
+            s.push_str(&self.read_word());
+            return Token::Ident(s);
+        }
+        // A number would lose leading zeros and so rename `LicenseRef-007`.
+        if s.len() > 1 && s.starts_with('0') {
+            return Token::Ident(s);
+        }
         match s.parse::<u32>() {
             Ok(n) => Token::Number(n),
             Err(_) => Token::Invalid(format!("numeric component out of range: {s}")),
