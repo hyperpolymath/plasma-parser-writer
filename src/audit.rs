@@ -6,12 +6,13 @@
 // expectations from .plasma.toml when present).
 
 use anyhow::{Context, Result};
-use plasma_parser::audit::header::format_header;
+use plasma_parser::audit::header::{has_licence_tag_below_header, insert_header};
 use plasma_parser::audit::{scan_repo, AuditStatus};
 use plasma_parser::spdx::parse_spdx_expr;
-use plasma_parser::zone::boundary::parse_plasma_toml;
+use plasma_parser::zone::boundary::{parse_plasma_toml, ZoneParseError};
 use plasma_parser::zone::LicenseMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// Run the audit: walk all files, check SPDX headers against the license map.
@@ -25,12 +26,16 @@ pub fn run(path: &str, license: &str, fix: bool) -> Result<()> {
     // flat map with the --license expression as the default.
     let license_map = match parse_plasma_toml(root) {
         Ok(map) => map,
-        Err(_) => LicenseMap {
+        Err(ZoneParseError::IoError(e)) if e.kind() == ErrorKind::NotFound => LicenseMap {
             root: root.to_path_buf(),
             default_license: parse_spdx_expr(license)
                 .map_err(|e| anyhow::anyhow!("invalid --license expression {license:?}: {e}"))?,
             zones: Vec::new(),
         },
+        // A zone file that is there but broken must stop the audit: falling
+        // back to --license would judge, or with --fix label, every file by
+        // a licence the repository did not choose.
+        Err(e) => return Err(e).context("cannot use .plasma.toml"),
     };
 
     let audit = scan_repo(root, &license_map);
@@ -42,16 +47,24 @@ pub fn run(path: &str, license: &str, fix: bool) -> Result<()> {
             AuditStatus::MissingHeader if fix => {
                 let full_path = root.join(&file.path);
                 let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                let header = format_header(
+                let content = fs::read_to_string(&full_path)
+                    .with_context(|| format!("cannot read {}", full_path.display()))?;
+                if has_licence_tag_below_header(&content) {
+                    println!(
+                        "  MANUAL: {} (states a licence below its header lines)",
+                        file.path.display()
+                    );
+                    continue;
+                }
+                let updated = insert_header(
                     ext,
                     &[
                         format!("SPDX-License-Identifier: {}", file.expected_license),
                         "Copyright (c) 2026 CHANGE-ME".to_string(),
                     ],
+                    &content,
                 );
-                let content = fs::read_to_string(&full_path)
-                    .with_context(|| format!("cannot read {}", full_path.display()))?;
-                fs::write(&full_path, format!("{header}{content}"))?;
+                fs::write(&full_path, updated)?;
                 println!("  FIXED: {}", file.path.display());
                 fixed += 1;
             }
@@ -107,9 +120,18 @@ pub fn run(path: &str, license: &str, fix: bool) -> Result<()> {
     }
     println!("    Score:         {:.0}%", summary.score * 100.0);
 
-    if noncompliant > 0 && !fix {
+    // --fix only adds missing headers. A wrong licence is never rewritten,
+    // so it still fails the audit.
+    let remaining = noncompliant - fixed;
+    if remaining > 0 {
         println!();
-        println!("  Run `plasma audit --fix` to add missing headers automatically.");
+        if fix {
+            println!(
+                "  {remaining} file(s) need a decision by hand; --fix never changes a licence."
+            );
+        } else {
+            println!("  Run `plasma audit --fix` to add missing headers automatically.");
+        }
         // Exit with error code so CI fails.
         std::process::exit(1);
     }

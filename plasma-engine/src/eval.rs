@@ -300,32 +300,35 @@ fn spdx_equal(actual: &str, expected: &str) -> bool {
 }
 
 /// Numeric dotted-version comparison: Some(actual >= minimum), None when
-/// either side has no leading numeric components.
+/// either side has no leading numeric component.
+///
+/// Components are compared as decimal strings, never parsed into a machine
+/// integer: a component too large for `u64` used to end the list early and
+/// so read as zero, which gave `1.0 >= 1.99999999999999999999`.
 fn compare_versions(actual: &str, minimum: &str) -> Option<bool> {
-    let parse = |s: &str| -> Option<Vec<u64>> {
-        let parts: Vec<u64> = s
+    // Leading digits of each dotted part, up to the first part without any,
+    // with leading zeros dropped (so zero is the empty string).
+    fn components(s: &str) -> Option<Vec<&str>> {
+        let parts: Vec<&str> = s
             .trim()
             .split('.')
             .map_while(|p| {
-                let digits: String = p.chars().take_while(|c| c.is_ascii_digit()).collect();
-                digits.parse().ok()
+                let end = p.find(|c: char| !c.is_ascii_digit()).unwrap_or(p.len());
+                (end > 0).then(|| p[..end].trim_start_matches('0'))
             })
             .collect();
-        if parts.is_empty() {
-            None
-        } else {
-            Some(parts)
-        }
-    };
-    let a = parse(actual)?;
-    let m = parse(minimum)?;
-    // Compare component-wise, treating missing components as zero.
-    let len = a.len().max(m.len());
-    for i in 0..len {
-        let av = a.get(i).copied().unwrap_or(0);
-        let mv = m.get(i).copied().unwrap_or(0);
-        if av != mv {
-            return Some(av > mv);
+        (!parts.is_empty()).then_some(parts)
+    }
+    let a = components(actual)?;
+    let m = components(minimum)?;
+    // Compare component-wise, treating missing components as zero. Without
+    // leading zeros, the longer digit string is the larger number.
+    for i in 0..a.len().max(m.len()) {
+        let av = a.get(i).copied().unwrap_or("");
+        let mv = m.get(i).copied().unwrap_or("");
+        let order = av.len().cmp(&mv.len()).then_with(|| av.cmp(mv));
+        if order.is_ne() {
+            return Some(order.is_gt());
         }
     }
     Some(true)
@@ -378,90 +381,79 @@ fn describe_resource(resource: &Resource) -> String {
     }
 }
 
+/// The deontic matrix (docs/engine-v0-design.adoc), as a function of four
+/// finite inputs and nothing else. `exists` and `valid` describe the
+/// resource for one instance; validity implies existence.
+///
+/// This is the whole verdict: every finding's status comes from here, so it
+/// is the first target for the Creusot and Verus contracts in
+/// PROOF-NEEDS.adoc. Its domain is small enough that the tests check it
+/// exhaustively against the table.
+fn violates(modality: Modality, action: &ActionKind, exists: bool, valid: bool) -> bool {
+    let holds = match action {
+        ActionKind::Present => exists,
+        ActionKind::Absent => !exists,
+        ActionKind::Valid => valid,
+        // Defense in depth: even an illicit call that bypasses admission must
+        // never report a reserved action as satisfied (including permission).
+        ActionKind::ConsistentWith { .. } => return true,
+    };
+    match modality {
+        Modality::Obligation => !holds,
+        Modality::Prohibition => holds,
+        Modality::Permission => false,
+    }
+}
+
 /// Apply the deontic matrix for one (rule, instance) pair.
 fn check_rule(rule: &Rule, origin: Option<&str>, instance: &Instance, facts: &FactSet) -> Finding {
     let exists = resource_exists(&rule.resource, instance, facts);
     let resource_desc = describe_resource(&rule.resource);
 
-    let (violated, message) = match (&rule.modality, &rule.action) {
-        // Defense in depth: even an illicit call that bypasses admission must
-        // never report a reserved action as satisfied (including permission).
-        (_, ActionKind::ConsistentWith { .. }) => (
-            true,
-            format!(
-                "consistency action is reserved and cannot be evaluated for {}",
-                instance.label()
-            ),
-        ),
-        (Modality::Permission, _) => (
-            false,
-            format!("{resource_desc} is permitted for {}", instance.label()),
-        ),
-        (Modality::Obligation, ActionKind::Present) => (
-            !exists,
-            if exists {
-                format!("{resource_desc} present for {}", instance.label())
-            } else {
-                format!("{resource_desc} missing for {}", instance.label())
-            },
-        ),
-        (Modality::Obligation, ActionKind::Absent) => (
-            exists,
-            if exists {
-                format!(
-                    "{resource_desc} present for {} but must be absent",
-                    instance.label()
-                )
-            } else {
-                format!("{resource_desc} absent for {}", instance.label())
-            },
-        ),
-        (Modality::Obligation, ActionKind::Valid) => {
-            let valid = resource_valid(&rule.resource, instance, facts);
-            (
-                !valid,
-                if valid {
-                    format!("{resource_desc} valid for {}", instance.label())
-                } else {
-                    format!("{resource_desc} invalid for {}", instance.label())
-                },
-            )
+    let valid = resource_valid(&rule.resource, instance, facts);
+    let violated = violates(rule.modality, &rule.action, exists, valid);
+    let label = instance.label();
+
+    let message = match (&rule.modality, &rule.action) {
+        (_, ActionKind::ConsistentWith { .. }) => {
+            format!("consistency action is reserved and cannot be evaluated for {label}")
         }
-        (Modality::Prohibition, ActionKind::Present) => (
-            exists,
-            if exists {
-                format!(
-                    "{resource_desc} present for {} but is prohibited",
-                    instance.label()
-                )
-            } else {
-                format!("{resource_desc} absent for {}", instance.label())
-            },
-        ),
-        (Modality::Prohibition, ActionKind::Absent) => (
-            !exists,
-            if exists {
-                format!("{resource_desc} present for {}", instance.label())
-            } else {
-                format!(
-                    "{resource_desc} absent for {} but its absence is prohibited",
-                    instance.label()
-                )
-            },
-        ),
+        (Modality::Permission, _) => format!("{resource_desc} is permitted for {label}"),
+        (Modality::Obligation, ActionKind::Present) if exists => {
+            format!("{resource_desc} present for {label}")
+        }
+        (Modality::Obligation, ActionKind::Present) => {
+            format!("{resource_desc} missing for {label}")
+        }
+        (Modality::Obligation, ActionKind::Absent) if exists => {
+            format!("{resource_desc} present for {label} but must be absent")
+        }
+        (Modality::Obligation, ActionKind::Absent) => {
+            format!("{resource_desc} absent for {label}")
+        }
+        (Modality::Obligation, ActionKind::Valid) if valid => {
+            format!("{resource_desc} valid for {label}")
+        }
+        (Modality::Obligation, ActionKind::Valid) => {
+            format!("{resource_desc} invalid for {label}")
+        }
+        (Modality::Prohibition, ActionKind::Present) if exists => {
+            format!("{resource_desc} present for {label} but is prohibited")
+        }
+        (Modality::Prohibition, ActionKind::Present) => {
+            format!("{resource_desc} absent for {label}")
+        }
+        (Modality::Prohibition, ActionKind::Absent) if exists => {
+            format!("{resource_desc} present for {label}")
+        }
+        (Modality::Prohibition, ActionKind::Absent) => {
+            format!("{resource_desc} absent for {label} but its absence is prohibited")
+        }
+        (Modality::Prohibition, ActionKind::Valid) if valid => {
+            format!("{resource_desc} valid for {label} but validity is prohibited")
+        }
         (Modality::Prohibition, ActionKind::Valid) => {
-            let valid = resource_valid(&rule.resource, instance, facts);
-            (
-                valid,
-                if valid {
-                    format!(
-                        "{resource_desc} valid for {} but validity is prohibited",
-                        instance.label()
-                    )
-                } else {
-                    format!("{resource_desc} not valid for {}", instance.label())
-                },
-            )
+            format!("{resource_desc} not valid for {label}")
         }
     };
 
@@ -474,7 +466,7 @@ fn check_rule(rule: &Rule, origin: Option<&str>, instance: &Instance, facts: &Fa
         rule_id: rule.id.clone(),
         modality: rule.modality,
         severity: rule.severity,
-        subject: instance.label(),
+        subject: label,
         message,
         rationale: rule.rationale.clone(),
         source,
@@ -510,6 +502,51 @@ mod tests {
 
     fn policy(doc: &str) -> Policy {
         load_policy_str(doc, PolicyFormat::Toml).unwrap()
+    }
+
+    /// The whole matrix, against the table in engine-v0-design.adoc. The
+    /// domain is finite, so this is every case, not a sample.
+    #[test]
+    fn test_deontic_matrix_is_the_documented_table() {
+        use ActionKind::{Absent, Present, Valid};
+        use Modality::{Obligation, Permission, Prohibition};
+        for (exists, valid) in [(false, false), (true, false), (true, true)] {
+            let table = [
+                (Obligation, Present, !exists),
+                (Obligation, Absent, exists),
+                (Obligation, Valid, !valid),
+                (Prohibition, Present, exists),
+                (Prohibition, Absent, !exists),
+                (Prohibition, Valid, valid),
+                (Permission, Present, false),
+                (Permission, Absent, false),
+                (Permission, Valid, false),
+            ];
+            for (modality, action, want) in table {
+                assert_eq!(
+                    violates(modality, &action, exists, valid),
+                    want,
+                    "{modality:?} {action:?} exists={exists} valid={valid}"
+                );
+            }
+            let reserved = ActionKind::ConsistentWith { id: "d".into() };
+            for modality in [Obligation, Prohibition, Permission] {
+                assert!(violates(modality, &reserved, exists, valid));
+            }
+        }
+    }
+
+    #[test]
+    fn test_version_components_never_overflow() {
+        let huge = "1.99999999999999999999999";
+        assert_eq!(compare_versions("1.0", huge), Some(false));
+        assert_eq!(compare_versions(huge, "1.0"), Some(true));
+        assert_eq!(compare_versions(huge, huge), Some(true));
+        assert_eq!(compare_versions("01.002", "1.2"), Some(true));
+        assert_eq!(compare_versions("1.10", "1.9"), Some(true));
+        assert_eq!(compare_versions("1", "1.0.0"), Some(true));
+        assert_eq!(compare_versions("beta", "1.0"), None);
+        assert_eq!(compare_versions("1.0", ""), None);
     }
 
     #[test]

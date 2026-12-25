@@ -52,6 +52,29 @@ pub fn format_header(ext: &str, lines: &[String]) -> String {
     out
 }
 
+/// Insert header lines at the top of `content`, below a `#!` line if there
+/// is one: a script whose first line is not its `#!` line no longer runs.
+pub fn insert_header(ext: &str, lines: &[String], content: &str) -> String {
+    let header = format_header(ext, lines);
+    if !content.starts_with("#!") || content.starts_with("#![") {
+        return format!("{header}{content}");
+    }
+    match content.split_once('\n') {
+        Some((shebang, rest)) => format!("{shebang}\n{header}{rest}"),
+        None => format!("{content}\n{header}"),
+    }
+}
+
+/// True when a licence tag sits below the header window that
+/// [`extract_spdx_raw_from_content`] reads. Such a file already states a
+/// licence, so no tool may add a second one above it.
+pub fn has_licence_tag_below_header(content: &str) -> bool {
+    content
+        .lines()
+        .skip(MAX_HEADER_LINES)
+        .any(|line| licence_tag(line).is_some())
+}
+
 /// Check whether a file extension is auditable.
 pub fn is_auditable(ext: &str) -> bool {
     AUDITABLE_EXTENSIONS.contains(&ext)
@@ -83,27 +106,32 @@ pub fn extract_spdx_from_content(content: &str) -> Option<SpdxExpr> {
 /// (`None`) from "header present but unparsable" (`Some(raw)`), letting
 /// callers defer or report parse failures themselves.
 pub fn extract_spdx_raw_from_content(content: &str) -> Option<String> {
-    for line in content.lines().take(MAX_HEADER_LINES) {
-        let trimmed = line.trim();
-        // Markdown HTML comment: <!-- SPDX-License-Identifier: X -->
-        let trimmed = match trimmed.strip_prefix("<!--") {
-            Some(inner) => inner.trim_end().strip_suffix("-->").unwrap_or(inner).trim(),
-            None => trimmed,
-        };
-        // Strip comment prefixes.
-        let stripped = trimmed
-            .strip_prefix("//")
-            .or_else(|| trimmed.strip_prefix('#'))
-            .or_else(|| trimmed.strip_prefix("--"))
-            .or_else(|| trimmed.strip_prefix(";;"))
-            .unwrap_or(trimmed)
-            .trim();
+    content
+        .lines()
+        .take(MAX_HEADER_LINES)
+        .find_map(licence_tag)
+        .map(str::to_string)
+}
 
-        if let Some(rest) = stripped.strip_prefix("SPDX-License-Identifier:") {
-            return Some(rest.trim().to_string());
-        }
-    }
-    None
+/// The value of an `SPDX-License-Identifier:` tag on one commented line.
+fn licence_tag(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    // Markdown HTML comment: <!-- SPDX-License-Identifier: X -->
+    let trimmed = match trimmed.strip_prefix("<!--") {
+        Some(inner) => inner.trim_end().strip_suffix("-->").unwrap_or(inner).trim(),
+        None => trimmed,
+    };
+    // Strip comment prefixes.
+    let stripped = trimmed
+        .strip_prefix("//")
+        .or_else(|| trimmed.strip_prefix('#'))
+        .or_else(|| trimmed.strip_prefix("--"))
+        .or_else(|| trimmed.strip_prefix(";;"))
+        .unwrap_or(trimmed)
+        .trim();
+    stripped
+        .strip_prefix("SPDX-License-Identifier:")
+        .map(str::trim)
 }
 
 #[cfg(test)]

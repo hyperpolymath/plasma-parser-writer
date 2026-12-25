@@ -12,6 +12,14 @@ use crate::spdx::lexer::{Lexer, Token};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Most tokens one expression may hold. Headers come from files nobody has
+/// vetted, and the AST is a tree of boxes that is walked recursively, so an
+/// unbounded expression could exhaust the stack and kill the process.
+pub const MAX_TOKENS: usize = 4096;
+
+/// Deepest nesting of parentheses one expression may have.
+pub const MAX_DEPTH: usize = 64;
+
 /// Errors produced during SPDX expression parsing.
 #[derive(Debug, Clone, Error, Serialize, Deserialize)]
 pub enum SpdxParseError {
@@ -23,6 +31,8 @@ pub enum SpdxParseError {
     UnmatchedParen,
     #[error("empty expression")]
     EmptyExpression,
+    #[error("expression too large: more than {MAX_TOKENS} tokens or {MAX_DEPTH} nested groups")]
+    TooComplex,
     #[error("failed to resolve identifier: {0}")]
     ResolutionError(String),
 }
@@ -36,6 +46,10 @@ pub enum SpdxParseError {
 pub enum SpdxExpr {
     /// Single license identifier.
     Simple(License),
+    /// "This version or any later one" of a base licence: `GPL-3.0-or-later`
+    /// is a different licence from `GPL-3.0-only`. (A palimpsest licence
+    /// carries its own `or_later` flag and stays `Simple`.)
+    OrLater(License),
     /// Dual licensing: A OR B (user chooses).
     Or(Box<SpdxExpr>, Box<SpdxExpr>),
     /// Combined: A AND B (both apply).
@@ -44,13 +58,52 @@ pub enum SpdxExpr {
     With(Box<SpdxExpr>, String),
 }
 
+impl SpdxExpr {
+    /// Binding strength: OR < AND < WITH < a single identifier.
+    fn precedence(&self) -> u8 {
+        match self {
+            SpdxExpr::Or(..) => 0,
+            SpdxExpr::And(..) => 1,
+            SpdxExpr::With(..) => 2,
+            SpdxExpr::Simple(_) | SpdxExpr::OrLater(_) => 3,
+        }
+    }
+
+    /// Write a sub-expression, in parentheses when it binds less tightly
+    /// than its position needs.
+    fn write_at(&self, f: &mut std::fmt::Formatter<'_>, needed: u8) -> std::fmt::Result {
+        if self.precedence() < needed {
+            write!(f, "({self})")
+        } else {
+            write!(f, "{self}")
+        }
+    }
+}
+
+/// Prints an expression that parses back to the same tree. Parentheses are
+/// part of the meaning: `(MIT OR ISC) AND 0BSD` without them is a different
+/// licence, and `plasma audit --fix` writes this text into files.
 impl std::fmt::Display for SpdxExpr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SpdxExpr::Simple(license) => write!(f, "{license}"),
-            SpdxExpr::Or(left, right) => write!(f, "{left} OR {right}"),
-            SpdxExpr::And(left, right) => write!(f, "{left} AND {right}"),
-            SpdxExpr::With(expr, exception) => write!(f, "{expr} WITH {exception}"),
+            SpdxExpr::OrLater(license) => write!(f, "{license}-or-later"),
+            // OR and AND parse left-associatively, so only the right operand
+            // needs parentheses at equal strength.
+            SpdxExpr::Or(left, right) => {
+                left.write_at(f, 0)?;
+                write!(f, " OR ")?;
+                right.write_at(f, 1)
+            }
+            SpdxExpr::And(left, right) => {
+                left.write_at(f, 1)?;
+                write!(f, " AND ")?;
+                right.write_at(f, 2)
+            }
+            SpdxExpr::With(expr, exception) => {
+                expr.write_at(f, 3)?;
+                write!(f, " WITH {exception}")
+            }
         }
     }
 }
@@ -62,12 +115,18 @@ impl std::fmt::Display for SpdxExpr {
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    /// Parentheses currently open.
+    depth: usize,
 }
 
 impl Parser {
     /// Create a new parser from a token stream.
     fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            depth: 0,
+        }
     }
 
     /// Peek at the current token without consuming it.
@@ -129,8 +188,13 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<SpdxExpr, SpdxParseError> {
         match self.peek() {
             Some(Token::LParen) => {
+                if self.depth == MAX_DEPTH {
+                    return Err(SpdxParseError::TooComplex);
+                }
+                self.depth += 1;
                 self.advance(); // consume '('
                 let expr = self.parse_expr()?;
+                self.depth -= 1;
                 match self.advance() {
                     Some(Token::RParen) => Ok(expr),
                     _ => Err(SpdxParseError::UnmatchedParen),
@@ -140,7 +204,10 @@ impl Parser {
                 let (id, or_later) = self.parse_license_id()?;
                 let license = resolve_identifier(&id, or_later)
                     .map_err(|e| SpdxParseError::ResolutionError(e.to_string()))?;
-                Ok(SpdxExpr::Simple(license))
+                Ok(match license {
+                    License::Base(_) if or_later => SpdxExpr::OrLater(license),
+                    _ => SpdxExpr::Simple(license),
+                })
             }
             Some(token) => Err(SpdxParseError::UnexpectedToken(format!("{token:?}"))),
             None => Err(SpdxParseError::UnexpectedEnd),
@@ -272,6 +339,10 @@ pub fn parse_spdx_expr(input: &str) -> Result<SpdxExpr, SpdxParseError> {
     if tokens.is_empty() {
         return Err(SpdxParseError::EmptyExpression);
     }
+    if tokens.len() > MAX_TOKENS {
+        return Err(SpdxParseError::TooComplex);
+    }
+    refuse_split_identifiers(input)?;
     let mut parser = Parser::new(tokens);
     let expr = parser.parse_expr()?;
 
@@ -283,6 +354,28 @@ pub fn parse_spdx_expr(input: &str) -> Result<SpdxExpr, SpdxParseError> {
         )));
     }
     Ok(expr)
+}
+
+/// Refuse two identifiers with only white space between them. The lexer
+/// drops white space, so `GPL-3.0 -or-later` and `x-1.0 7` would otherwise
+/// be read as one identifier that the text does not contain.
+fn refuse_split_identifiers(input: &str) -> Result<(), SpdxParseError> {
+    let mut after_identifier = false;
+    for word in input
+        .split_inclusive(['(', ')'])
+        .flat_map(|part| match part.strip_suffix(['(', ')']) {
+            Some(text) => [text, "("],
+            None => [part, ""],
+        })
+        .flat_map(str::split_whitespace)
+    {
+        let identifier = !matches!(word, "OR" | "AND" | "WITH" | "(");
+        if identifier && after_identifier {
+            return Err(SpdxParseError::UnexpectedToken(word.to_string()));
+        }
+        after_identifier = identifier;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -322,6 +415,74 @@ mod tests {
         let expr = parse_spdx_expr("MIT AND BSD-3-Clause OR Apache-2.0").unwrap();
         // OR has lowest precedence, so this is (MIT AND BSD-3-Clause) OR Apache-2.0
         assert!(matches!(expr, SpdxExpr::Or(_, _)));
+    }
+
+    #[test]
+    fn test_or_later_is_not_only() {
+        let later = parse_spdx_expr("GPL-3.0-or-later").unwrap();
+        let only = parse_spdx_expr("GPL-3.0-only").unwrap();
+        assert_ne!(later, only);
+        assert_eq!(later.to_string(), "GPL-3.0-or-later");
+        // The deprecated spellings keep their SPDX meaning.
+        assert_eq!(parse_spdx_expr("GPL-3.0+").unwrap(), later);
+        assert_eq!(parse_spdx_expr("GPL-3.0").unwrap(), only);
+    }
+
+    #[test]
+    fn test_display_keeps_the_meaning() {
+        for text in [
+            "(MIT OR Apache-2.0) AND BSD-3-Clause",
+            "MIT OR Apache-2.0 AND BSD-3-Clause",
+            "MIT OR (ISC OR 0BSD)",
+            "MIT AND (ISC AND 0BSD)",
+            "(MIT AND ISC) WITH Some-exception-2.0 OR GPL-2.0-or-later",
+        ] {
+            let expr = parse_spdx_expr(text).unwrap();
+            assert_eq!(parse_spdx_expr(&expr.to_string()).unwrap(), expr, "{text}");
+        }
+        let grouped = parse_spdx_expr("(MIT OR ISC) AND 0BSD").unwrap();
+        assert_eq!(grouped.to_string(), "(MIT OR ISC) AND 0BSD");
+    }
+
+    #[test]
+    fn test_hostile_expressions_are_refused_not_fatal() {
+        let deep = format!("{}MIT{}", "(".repeat(200_000), ")".repeat(200_000));
+        let long = format!("MIT{}", " OR MIT".repeat(200_000));
+        let nested = format!("{}MIT{}", "(".repeat(65), ")".repeat(65));
+        for text in [&deep, &long, &nested] {
+            assert!(matches!(
+                parse_spdx_expr(text),
+                Err(SpdxParseError::TooComplex)
+            ));
+        }
+        let edge = format!("{}MIT{}", "(".repeat(64), ")".repeat(64));
+        assert!(parse_spdx_expr(&edge).is_ok());
+    }
+
+    #[test]
+    fn test_split_identifiers_are_refused() {
+        for text in [
+            "GPL-3.0 -or-later",
+            "Apache - 2.0",
+            "MIT WITH x-1.0 7",
+            "MIT ISC",
+        ] {
+            assert!(parse_spdx_expr(text).is_err(), "{text}");
+        }
+        for text in ["(MIT)OR(ISC)", "  MIT  ", "( MIT )", "LicenseRef-007"] {
+            let expr = parse_spdx_expr(text).unwrap();
+            assert_eq!(parse_spdx_expr(&expr.to_string()).unwrap(), expr);
+        }
+        let zeros = parse_spdx_expr("LicenseRef-007").unwrap();
+        assert_eq!(zeros.to_string(), "LicenseRef-007");
+    }
+
+    #[test]
+    fn test_every_catalogued_identifier_parses_and_prints() {
+        for id in crate::spdx::catalog::KNOWN_SPDX_IDENTIFIERS {
+            let expr = parse_spdx_expr(id).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert_eq!(parse_spdx_expr(&expr.to_string()).unwrap(), expr, "{id}");
+        }
     }
 
     #[test]

@@ -30,6 +30,16 @@ default verifiers. None has a contract yet.
 |===
 |Obligation |Entrypoint |Creusot (Pearlite) |Verus |Status
 
+|The deontic matrix: the verdict is the table in
+`docs/engine-v0-design.adoc`; with `valid ⇒ exists`, obligation and
+prohibition of the same action are never both satisfied; permission is never
+violated; a reserved action always is. Tested on every case; proof not run
+(2026-12-25: no Creusot or Verus toolchain in the session)
+|`plasma_engine::eval::violates`
+|`ensures` equating the result with the table, one clause per row
+|The same clauses as a Verus `ensures`
+|`OPEN`
+
 |SPDX expression parsing is sound and complete for the SPDX 2.3 expression
 grammar: it accepts every valid expression and rejects every invalid one.
 |`plasma_parser::spdx::parse_spdx_expr`

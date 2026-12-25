@@ -16,6 +16,16 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === [Unreleased]
 
+* SPDX: `X-or-later` is no longer equal to `X-only`; printed expressions keep
+  their parentheses; identifiers split by white space, and expressions nested
+  deeper than 64 or longer than 4096 tokens, are refused; `0BSD` parses.
+* Policies: a malformed glob is a load error wherever a glob is allowed;
+  `version-at-least` compares components of any size.
+* `plasma fix --apply` refuses to write outside the repository or through a
+  symbolic link. Headers go below a `#!` line.
+* `plasma audit` stops (exit 2) on a broken `.plasma.toml`; `--fix` exits 1
+  while a wrong licence remains, and never changes a stated licence.
+
 ==== Fixed
 
 * fix(engine): tooling globs no longer reach dotfiles. `+glob_matches_strict+`
