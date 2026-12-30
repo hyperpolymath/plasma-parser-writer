@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MPL-2.0
+# Pilot (report-only: not a required check).
+#
+# GitHub rejects an invalid workflow file as a whole: the run ends with no jobs,
+# so the checks inside it silently stop. This file is kept separate so that a
+# broken sibling cannot stop it from running.
+#
+# Does NOT catch: actions refused by the repository's Actions allowlist, or
+# repositories that were renamed. shellcheck and pyflakes are deliberately off.
+name: Workflow load lint
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  actionlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install checksum-pinned actionlint
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            --output "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "${SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+
+      - name: Control - the linter must reject a known-bad workflow
+        run: |
+          set -euo pipefail
+          rc=0
+          out=$(printf '%s\n' \
+            'on: push' \
+            'jobs:' \
+            '  bad:' \
+            '    runs-on: ubuntu-24.04' \
+            "    if: hashFiles('x') != ''" \
+            '    steps:' \
+            '      - run: "true"' \
+            | "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= -oneline -) || rc=$?
+          echo "$out"
+          [[ $rc == 1 && $out == *'"hashFiles" is not allowed here'* ]] \
+            || { echo '::error::control did not fire; the lint result cannot be trusted'; exit 2; }
+
+      - name: Lint workflows
+        run: '"$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= -color'
